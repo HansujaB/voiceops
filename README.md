@@ -45,7 +45,14 @@ The API uses integer US cents. The dashboard rounds to dollars and CSV retains c
 - With the app running, run `npx playwright install chromium` and `npm test`
   from `web` for desktop and mobile browser checks. GitHub Actions builds the
   Compose stack and runs API and browser tests.
-- Keep future OpenAI credentials server-side and out of Git.
+
+### Optional Groq key
+
+If the repository root has no `.env.local`, copy `.env.example` to `.env.local`.
+Set `GROQ_API_KEY` there. Keep the real key out of the example file and the browser.
+Git ignores `.env.local`. Docker Compose 2.24 or newer loads it for the API only.
+After editing it, run `docker compose up -d --build --force-recreate api` or restart
+the standalone API. Phase 1 works without a key and makes no Groq requests.
 
 ## Roadmap
 

@@ -2,11 +2,14 @@ import os
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import date
+from pathlib import Path
 from random import Random
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, Query
 from sqlalchemy import Column, Date, ForeignKey, Integer, MetaData, String, Table, create_engine, func, select
 
+load_dotenv(Path(__file__).resolve().parents[1] / ".env.local")
 engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///voiceops.db"))
 schema = MetaData()
 customers = Table("customers", schema, Column("id", Integer, primary_key=True),
