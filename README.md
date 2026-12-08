@@ -2,7 +2,7 @@
 
 A voice assistant for investigating business performance and acting on approved requests.
 
-## Run Phase 1
+## Run Phase 2
 
 Install Docker Desktop with Linux containers, then run from the repository root:
 
@@ -13,7 +13,7 @@ docker compose up --build -d
 Open [the dashboard](http://localhost:3000) or [FastAPI docs](http://localhost:8000/docs).
 Stop with `docker compose down`. PostgreSQL keeps the sample ledger in a named volume.
 The services bind to localhost. This unauthenticated demo uses a fixed local database
-password. Keep it local and use synthetic data only. No API key is needed.
+password. Keep it local and use synthetic data only. The dashboard works without a key.
 
 ### Try the revenue investigation
 
@@ -22,9 +22,28 @@ has eight fewer enterprise invoices than October. Compare categories and export
 the monthly totals as CSV. The ledger shows the numerical contribution of each
 category. It cannot establish why a customer stopped paying.
 
-The text preview uses keyword rules and the displayed totals. It has no model,
-microphone, persistent chat history or email access. Unsupported requests may
-match a keyword. No external actions are performed.
+Try “Why did revenue fall last month? Compare expenses and profit.” Expand
+**View ledger evidence** to verify the generated narrative against exact figures.
+Each question starts fresh. Voice, PDF generation, email and memory come later.
+
+### How a question runs
+
+`POST /ask` accepts JSON such as `{"question":"Compare revenue and expenses","months":6}`.
+The dashboard forwards this through `/api/ask`. Newline-delimited JSON streams
+step names, followed by an answer with dates and evidence or an error.
+
+LangGraph coordinates four roles. Groq plans a validated tool call, the database
+step reads a fixed ledger query, Python computes changes and invoice counts, and
+Groq writes the report. PostgreSQL runs the query in a read-only transaction.
+The model cannot submit SQL. Check the evidence because generated explanations
+can be wrong. Dates refer to the sample calendar. Only equal adjacent periods
+with enough history are supported.
+
+Groq is the sole model service. Its hosted `openai/gpt-oss-20b` model needs only
+a Groq key. Up to two requests send the question and aggregate evidence to Groq.
+Stay on the free plan. There is no automatic paid fallback. Missing keys, quota
+limits or provider failures trigger a labeled local summary when possible.
+Local keyword matching has limited date support. Check the displayed period.
 
 ### Data and architecture
 
@@ -52,7 +71,7 @@ If the repository root has no `.env.local`, copy `.env.example` to `.env.local`.
 Set `GROQ_API_KEY` there. Keep the real key out of the example file and the browser.
 Git ignores `.env.local`. Docker Compose 2.24 or newer loads it for the API only.
 After editing it, run `docker compose up -d --build --force-recreate api` or restart
-the standalone API. Phase 1 works without a key and makes no Groq requests.
+the standalone API. Leave the key blank to run offline.
 
 ## Roadmap
 
