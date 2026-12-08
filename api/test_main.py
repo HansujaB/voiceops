@@ -329,3 +329,44 @@ def test_model_cannot_reset_relative_followup(client, monkeypatch):
             ),
         )
         assert json.loads(response.text.splitlines()[-1])["period"] == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Explain what these reports are about. I don't know. I am a new person.",
+        "Can you walk me through this dashboard?",
+        "What do these numbers mean?",
+    ],
+)
+def test_dashboard_guide_uses_ledger_without_provider(client, monkeypatch, question):
+    import agents
+
+    monkeypatch.setattr(
+        agents, "complete", lambda *a, **k: pytest.fail("Guide should work offline")
+    )
+    result = events(client, question)[-1]
+    totals = client.get("/overview?months=6").json()["current"]
+    assert result["guide"] and not result["warning"] and not result["unsupported"]
+    assert "June 2026 through November 2026" in result["answer"]
+    assert "Net profit is revenue minus expenses" in result["answer"]
+    for value in totals.values():
+        assert agents.usd(value) in result["answer"]
+    assert client.get("/reports/" + result["id"]).content.startswith(b"%PDF")
+
+
+def test_tool_rejection_is_not_an_outage(client, monkeypatch):
+    import agents, httpx
+
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    monkeypatch.setattr(
+        agents.httpx,
+        "post",
+        lambda *a, **k: httpx.Response(
+            400, json={"error": {"code": "tool_use_failed"}}
+        ),
+    )
+    result = events(client, "Compare revenue and expenses")[-1]
+    assert "could not interpret" in result["warning"]
+    assert "unavailable" not in result["warning"]
+    assert result["facts"]

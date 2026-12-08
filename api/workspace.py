@@ -432,7 +432,9 @@ def install(app, engine, source, snapshot):
                     db,
                     u,
                     "Analysis completed",
-                    "Local fallback" if result["warning"] else "Groq",
+                    "Dashboard guide"
+                    if result.get("guide")
+                    else ("Local fallback" if result["warning"] else "Groq"),
                     now() - start,
                     q._tokens,
                 )
