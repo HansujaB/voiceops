@@ -55,3 +55,13 @@ test("review a PDF, reject delivery and reopen history", async ({ page }) => {
   await page.getByText("Activity", { exact: true }).click();
   await expect(page.getByText("Email rejected")).toBeVisible();
 });
+
+test("a newcomer can understand the selected report", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Reporting period").selectOption("1");
+  await page.getByText("Explain this dashboard").click();
+  await expect(page.locator(".report")).toContainText("November 2026");
+  await expect(page.locator(".report")).toContainText("$39,534.17");
+  await expect(page.locator(".report")).toContainText("revenue minus expenses");
+  await expect(page.getByText("Dashboard guide")).toBeVisible();
+});

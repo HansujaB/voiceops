@@ -5,6 +5,7 @@ import { Voice } from "./voice";
 import { Reports, User, Saved } from "./workspace";
 
 type Result = {
+  guide?: boolean;
   id?: string;
   step?: string;
   answer?: string;
@@ -15,6 +16,7 @@ type Result = {
   unsupported?: boolean;
 };
 const questions = [
+  "Explain this dashboard",
   "How did revenue change?",
   "What drove the revenue change?",
   "What was our profit margin?",
@@ -101,7 +103,13 @@ export default function Assistant({
     <aside>
       <div className="row">
         <h2>Ask VoiceOps</h2>
-        <small>{result?.warning ? "Local summary" : "Finance agents"}</small>
+        <small>
+          {result?.guide
+            ? "Dashboard guide"
+            : result?.warning
+              ? "Local summary"
+              : "Finance agents"}
+        </small>
       </div>
       {!question && (
         <div className="wave" aria-hidden>
