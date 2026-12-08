@@ -17,7 +17,8 @@ jobs:
       - run: pip install -r api/requirements.txt pytest httpx
       - run: python -m pytest api
       - run: docker compose up --build -d
-      - run: curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:3000/api/overview
+      - name: Wait for the dashboard and ledger
+        run: curl --retry 30 --retry-all-errors --retry-delay 2 --max-time 8 -fsS http://127.0.0.1:3000/api/overview -o /dev/null
       - working-directory: web
         run: |
           npm ci
