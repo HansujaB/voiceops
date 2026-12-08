@@ -34,7 +34,8 @@ step names, followed by an answer with dates and evidence or an error.
 
 LangGraph coordinates four roles. Groq plans a validated tool call, the database
 step reads a fixed ledger query, Python computes changes and invoice counts, and
-Groq writes the report. PostgreSQL runs the query in a read-only transaction.
+Groq selects supporting evidence. The backend assembles the report from computed
+facts so the model cannot invent amounts or causes. PostgreSQL runs the query in a read-only transaction.
 The model cannot submit SQL. Check the evidence because generated explanations
 can be wrong. Dates refer to the sample calendar. Only equal adjacent periods
 with enough history are supported.

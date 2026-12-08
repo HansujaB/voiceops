@@ -59,7 +59,7 @@ def test_live_contract(client, monkeypatch):
                 topics=["revenue", "expenses", "profit"],
                 months=1,
                 end="2026-11",
-                unsupported=True,
+                unsupported=False,
             )
             return {
                 "tool_calls": [
@@ -71,7 +71,7 @@ def test_live_contract(client, monkeypatch):
                     }
                 ]
             }
-        return {"content": "Enterprise invoices declined."}
+        return {"content": '{"ids":[1]}'}
 
     monkeypatch.setattr(agents, "complete", model)
     items = events(
@@ -85,6 +85,9 @@ def test_live_contract(client, monkeypatch):
     ]
     result = items[-1]
     assert result["unsupported"] and not result["warning"]
+    assert "$27,992.71" in result["answer"]
+    assert "24 to 16" in result["answer"]
+    assert "Profit fell" in result["answer"]
     assert result["period"] == "2026-11 vs 2026-10"
     assert "Enterprise invoice count went from 24 to 16." in result["facts"]
     assert len(calls) == 2 and "$26,365.49" in calls[1][1]["content"]
@@ -136,3 +139,25 @@ def test_missing_history(client, monkeypatch):
         ),
     )
     assert "history" in events(client, "December 2024 profit")[-1]["error"]
+
+
+def test_report_rejects_invented_cause(monkeypatch):
+    import agents
+
+    monkeypatch.setattr(
+        agents,
+        "complete",
+        lambda *a, **k: {"content": "Revenue fell because profit dropped."},
+    )
+    result = agents.report(
+        dict(
+            facts=["Revenue fell."],
+            highlights=["Revenue fell."],
+            warning="",
+            period="November",
+        ),
+        agents.Question(question="Why?"),
+    )
+    assert "because profit" not in result["answer"]
+    assert "cannot establish" in result["answer"]
+    assert result["warning"]
