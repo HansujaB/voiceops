@@ -348,3 +348,40 @@ th:first-child {
   margin: 8px 0;
   font-size: 13px;
 }
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.tools button,
+.tools a,
+.control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid #d9ddd6;
+  background: white;
+  color: #222;
+  border-radius: 9px;
+  padding: 10px 13px;
+  font-weight: 550;
+}
+.tools .primary,
+.primary {
+  background: #202522;
+  color: white;
+  border-color: #202522;
+}
+.voice [role="status"] {
+  color: #a43d15;
+  margin: 8px 0;
+}
+.voice small {
+  line-height: 1.5;
+}
+.wave {
+  height: 100px;
+}

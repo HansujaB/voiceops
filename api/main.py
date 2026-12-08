@@ -108,6 +108,8 @@ async def lifespan(app):
 
 
 app = FastAPI(title="VoiceOps", lifespan=lifespan)
+from voice import router as voice_router
+app.include_router(voice_router)
 
 
 @app.get("/health")

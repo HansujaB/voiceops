@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Voice } from "./voice";
 
 type Result = {
   step?: string;
@@ -23,10 +24,21 @@ export default function Assistant({ months }: { months: number }) {
     [steps, track] = useState<string[]>([]),
     [result, finish] = useState<Result | null>(null);
   const active = useRef<AbortController | null>(null);
+  const [spoken, say] = useState(false),
+    [elapsed, time] = useState(0);
+  function interrupt() {
+    active.current?.abort();
+    show("");
+    finish(null);
+    track([]);
+  }
   useEffect(() => () => active.current?.abort(), []);
   const busy = !!question && !result;
-  async function ask(q: string) {
-    if (!q.trim() || busy) return;
+  async function ask(q: string, voice = false) {
+    if (!q.trim()) return;
+    active.current?.abort();
+    say(voice);
+    const started = performance.now();
     const controller = new AbortController();
     active.current = controller;
     show(q);
@@ -52,8 +64,10 @@ export default function Assistant({ months }: { months: number }) {
         buffer = lines.pop() || "";
         for (const line of lines) {
           const item: Result = JSON.parse(line);
+          if (controller.signal.aborted) return;
           if (item.step) track((prev) => [...prev, item.step!]);
           if (item.answer || item.error) {
+            time((performance.now() - started) / 1000);
             finish(item);
             return;
           }
@@ -92,6 +106,13 @@ export default function Assistant({ months }: { months: number }) {
           })}
         </div>
       )}
+      <Voice
+        submit={(q) => ask(q, true)}
+        interrupt={interrupt}
+        answer={result?.answer}
+        automatic={spoken}
+      />
+      {busy && <Button onClick={interrupt}>Stop analysis</Button>}
       <div aria-live="polite" className="conversation">
         {question ? (
           <>
@@ -110,7 +131,9 @@ export default function Assistant({ months }: { months: number }) {
             </ol>
             {result?.warning && <p className="notice">{result.warning}</p>}
             {result?.period && (
-              <small>Sample ledger · {result.period} · USD</small>
+              <small>
+                Sample ledger · {result.period} · USD · {elapsed.toFixed(1)} s
+              </small>
             )}
             {result?.error && <p role="alert">{result.error}</p>}
             {result?.answer && (
