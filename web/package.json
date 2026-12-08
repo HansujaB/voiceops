@@ -1,0 +1,10 @@
+{
+  "name": "voiceops-web",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "playwright test"
+  }
+}
