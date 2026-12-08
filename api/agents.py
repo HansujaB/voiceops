@@ -68,7 +68,9 @@ def local(q):
         "unknown",
     )
     m = re.search(r"\b(\d{3,6})\b", q)
-    d = re.search(r"(?:before|by|तक|से पहले)\s*(\d{1,2})(?::(\d\d))?|(\d{1,2})\s*बजे", q)
+    d = re.search(
+        r"(?:before|by|तक|से पहले)\s*(\d{1,2})(?::(\d\d))?|(\d{1,2})\s*बज[ेी]", q
+    )
     deadline = None
     if d:
         hour = int(d[1] or d[3])
@@ -350,7 +352,7 @@ def brief(s, h):
 
 async def evaluate(c):
     r, s = c["turn"], c["state"]
-    checks = {"No automatic transaction": c["plan"].intent in names}
+    checks = {}
     if "offers" in r:
         valid = t.options(s)
         checks["All fares match filters"] = all(

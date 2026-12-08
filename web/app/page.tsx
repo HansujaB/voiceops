@@ -118,6 +118,7 @@ export default function Page() {
     M({
       kind,
       a,
+        brief: call.turns.at(-1)?.brief,
       version: call.version,
       code: a?.code || (kind === "approve" ? call.mail.fingerprint : ""),
     });
@@ -507,7 +508,7 @@ export default function Page() {
                     </p>
                   )}
                   {modal.kind === "queue" && (
-                    <div className="evidence">{call.turns.at(-1)?.brief}</div>
+                    <div className="evidence">{modal.brief}</div>
                   )}
                   {modal.kind === "approve" ? (
                     <>
@@ -527,9 +528,12 @@ export default function Page() {
                   )}
                   {error && <p role="alert">{error}</p>}
                   <button onClick={() => M(null)}>Cancel</button>{" "}
+                  {modal.version !== call.version && (
+                    <p role="alert">The trip changed. Close this preview and review the latest details.</p>
+                  )}
                   <button
                     className="primary"
-                    disabled={busy}
+                    disabled={busy || modal.version !== call.version}
                     onClick={() => act(modal.kind, modal)}
                   >
                     {modal.kind === "approve"

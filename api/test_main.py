@@ -91,3 +91,17 @@ def test_limits(scenario):
     s.update(budget=1)
     assert not travel.options(s)
     assert travel.retrieve("सामान", s)["id"] == "B05"
+
+
+def test_playback_does_not_expire_review(client):
+    id = client.post("/calls", json={}).json()["id"]
+    row = ask(client, id, "human handoff")
+    tid = row["turns"][0]["id"]
+    path = "/calls/" + id
+    for ms in (760, 999):
+        assert client.post(f"{path}/playback/{tid}?ms={ms}").is_success
+    result = client.post(
+        path + "/action", json=dict(kind="queue", version=row["version"])
+    ).json()
+    assert result["state"]["escalated"]
+    assert result["turns"][0]["audio_ms"] == 760

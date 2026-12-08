@@ -128,6 +128,15 @@ class Member(Login):
     role: Literal["viewer", "analyst", "admin"]
 
 
+playbacks = Table(
+    "travel_playback",
+    meta,
+    pk(),
+    org(),
+    owner(),
+    C("trip", String, index=True),
+    C("ms", Integer),
+)
 calls = Table(
     "travel_calls",
     meta,
@@ -173,6 +182,23 @@ def limit(key, count):
         bucket.append(t)
 
 
+def measured(db, row):
+    result = view(row)
+    times = dict(
+        db.execute(
+            select(playbacks.c.id, playbacks.c.ms).where(
+                playbacks.c.trip == row["id"],
+                playbacks.c.org == row["org"],
+                playbacks.c.owner == row["owner"],
+            )
+        ).all()
+    )
+    for turn in result["turns"]:
+        if turn["id"] in times:
+            turn["audio_ms"] = times[turn["id"]]
+    return result
+
+
 def view(row):
     return dict(
         id=row["id"], version=row["version"], created=row["created"], **row["payload"]
@@ -190,7 +216,7 @@ def save(db, row, u, action):
     if not n.rowcount:
         raise HTTPException(409, "Trip changed. Refresh before confirming.")
     log(db, u, action, row["id"])
-    return dict(view(row), version=row["version"] + 1)
+    return dict(measured(db, row), version=row["version"] + 1)
 
 
 def envelope(id, s):
@@ -299,7 +325,7 @@ def install(app, engine):
             ~users.c.id.in_(select(sessions.c.owner)),
             users.c.id != u["id"],
         )
-        for table in (calls, audit, users):
+        for table in (playbacks, calls, audit, users):
             db.execute(delete(table).where(table.c.org.in_(expired)))
         token = secrets.token_urlsafe(32)
         db.execute(
@@ -395,7 +421,7 @@ def install(app, engine):
     def history(u=Depends(current)):
         with engine().connect() as db:
             return [
-                view(r)
+                measured(db, r)
                 for r in db.execute(
                     select(calls)
                     .where(scope(calls, u))
@@ -407,7 +433,7 @@ def install(app, engine):
     @app.get("/calls/{id}")
     def read(id: str, u=Depends(current)):
         with engine().connect() as db:
-            return view(owned(db, calls, u, id))
+            return measured(db, owned(db, calls, u, id))
 
     @app.post("/calls/{id}/action")
     def action(id: str, b: Action, u=Depends(analyst)):
@@ -476,9 +502,16 @@ def install(app, engine):
             row = owned(db, calls, u, id)
             r = next((x for x in row["payload"]["turns"] if x["id"] == turn), None)
             if r and "audio_ms" not in r:
-                r["audio_ms"] = ms
-                return save(db, row, u, "Speech started")
-            return view(row)
+                try:
+                    with db.begin_nested():
+                        db.execute(
+                            insert(playbacks).values(
+                                id=turn, org=u["org"], owner=u["id"], trip=id, ms=ms
+                            )
+                        )
+                except IntegrityError:
+                    pass
+            return measured(db, row)
 
     @app.websocket("/listen/{id}")
     async def listen(socket: WebSocket, id: str):
@@ -516,6 +549,7 @@ def install(app, engine):
             s = result["state"]
             if before != (s["booking"], s["refund"], s["escalated"]):
                 raise ValueError("Unexpected transaction")
+            r["checks"]["No automatic transaction"] = True
             r["total_ms"] = round((time.perf_counter() - started) * 1000)
             s["interrupted"] += int(metrics.get("interrupted", False))
             p["state"] = s
