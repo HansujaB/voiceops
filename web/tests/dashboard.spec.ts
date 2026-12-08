@@ -5,10 +5,17 @@ test("explore the ledger and export", async ({ page }) => {
   await page.getByLabel("Reporting period").selectOption("1");
   await expect(page.getByText("Nov 2026 · USD", { exact: true })).toBeVisible();
   await page.getByText("What drove the revenue change?").click();
-  await expect(page.getByText(/Revenue fell by/)).toContainText("Enterprise");
+  await page.getByText("View ledger evidence").click({ timeout: 65000 });
+  await expect(page.locator("details")).toContainText(
+    "Revenue fell by $26,365.49",
+  );
+  await expect(page.locator("details")).toContainText("Enterprise");
+  await expect(page.getByLabel("Agent activity")).toContainText("Reporting");
   await page.getByRole("textbox").fill("profit margin");
   await page.getByRole("textbox").press("Enter");
-  await expect(page.getByText(/Profit margin was/)).toBeVisible();
+  await expect(page.locator("details")).toContainText("Profit margin was", {
+    timeout: 65000,
+  });
   const download = page.waitForEvent("download");
   await page.getByText("Export CSV").click();
   expect((await download).suggestedFilename()).toBe("voiceops.csv");

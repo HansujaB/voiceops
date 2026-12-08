@@ -1,14 +1,14 @@
 "use client";
 import { Button } from "@/components/ui/button";
+import Assistant from "./assistant";
+const sales = ["Enterprise", "Growth", "Starter"];
 import { useEffect, useState } from "react";
 import {
   AudioLines,
   ArrowUpRight,
   ArrowDownRight,
   CalendarDays,
-  ArrowUp,
   Download,
-  ChevronRight,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -39,143 +39,6 @@ const month = (s: string) =>
     month: "short",
     year: "numeric",
   });
-const questions = [
-  "How did revenue change?",
-  "What drove the revenue change?",
-  "What was our profit margin?",
-  "Where did we spend the most?",
-];
-const sales = ["Enterprise", "Growth", "Starter"];
-function answer(q: string, d: Data) {
-  const { current: c, previous: p, breakdown: b } = d;
-  if (/margin/.test(q.toLowerCase()))
-    return (
-      "Profit margin was " +
-      ((100 * c.profit) / c.revenue).toFixed(1) +
-      "%, with " +
-      money(c.profit) +
-      " profit."
-    );
-  if (/spend|expense|cost/i.test(q)) {
-    const top = b
-      .filter((x) => !sales.includes(x.name))
-      .sort((a, b) => b.current - a.current)[0];
-    return (
-      "Expenses totaled " +
-      money(c.expenses) +
-      ". " +
-      top.name +
-      " was the largest category at " +
-      money(top.current) +
-      "."
-    );
-  }
-  if (/profit/i.test(q))
-    return (
-      "Profit was " +
-      money(c.profit) +
-      ", compared with " +
-      money(p.profit) +
-      " in the preceding period."
-    );
-  if (/revenue|sales|income/i.test(q)) {
-    const top = b
-      .filter((x) => sales.includes(x.name))
-      .sort(
-        (a, b) =>
-          Math.abs(b.current - b.previous) - Math.abs(a.current - a.previous),
-      )[0];
-    return (
-      "Revenue " +
-      (c.revenue >= p.revenue ? "rose" : "fell") +
-      " by " +
-      money(Math.abs(c.revenue - p.revenue)) +
-      " compared with the preceding period. " +
-      top.name +
-      " had the largest movement, from " +
-      money(top.previous) +
-      " to " +
-      money(top.current) +
-      "."
-    );
-  }
-  return "This preview can look up revenue, expenses, profit and margin for the selected period. Try a suggested question.";
-}
-function Assistant({ data }: { data: Data }) {
-  const [input, set] = useState(""),
-    [question, ask] = useState("");
-  return (
-    <aside>
-      <div className="row">
-        <h2>Ask VoiceOps</h2>
-        <small>Text preview</small>
-      </div>
-      <div className="wave" aria-hidden>
-        {Array.from({ length: 85 }, (_, i) => {
-          const x = (i - 42) / 42;
-          return (
-            <i
-              key={i}
-              style={{
-                height: Math.round(
-                  4 +
-                    92 *
-                      Math.exp(-4 * x * x) *
-                      (0.24 + 0.76 * Math.sin(i * 0.18) ** 2) *
-                      (0.6 + 0.4 * Math.sin(i * 7) ** 2),
-                ),
-              }}
-            />
-          );
-        })}
-      </div>
-      <div aria-live="polite">
-        {question ? (
-          <>
-            <b>{question}</b>
-            <p>{answer(question, data)}</p>
-            <Button className="reset" onClick={() => ask("")}>
-              Show suggestions
-            </Button>
-          </>
-        ) : (
-          <>
-            <b>Explore your numbers</b>
-            <p>
-              Ask about revenue, spending or profit for the selected period.
-            </p>
-            {questions.map((q) => (
-              <Button className="suggest" key={q} onClick={() => ask(q)}>
-                {q}
-                <ChevronRight size={15} />
-              </Button>
-            ))}
-          </>
-        )}
-      </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (input.trim()) {
-            ask(input.trim());
-            set("");
-          }
-        }}
-      >
-        <input
-          aria-label="Ask VoiceOps"
-          placeholder="Ask about your finances…"
-          value={input}
-          onChange={(e) => set(e.target.value)}
-        />
-        <Button aria-label="Ask" disabled={!input.trim()}>
-          <ArrowUp size={19} />
-        </Button>
-      </form>
-      <footer>Rule-based answers · Voice coming in Phase 3</footer>
-    </aside>
-  );
-}
 export default function Page() {
   const [months, set] = useState(6),
     [data, save] = useState<Data | null>(null),
@@ -365,11 +228,10 @@ export default function Page() {
                 </table>
               </section>
             </article>
-            <Assistant key={months} data={data} />
+            <Assistant key={months} months={months} />
           </div>
         )}
       </main>
     </>
   );
 }
-

@@ -311,3 +311,40 @@ th:first-child {
     padding: 10px;
   }
 }
+.conversation {
+  overflow-wrap: anywhere;
+  margin-top: 20px;
+}
+.conversation ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 18px 0;
+}
+.conversation li {
+  background: #f1f4ef;
+  color: #285942;
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.conversation .report {
+  white-space: pre-wrap;
+  color: #303530;
+}
+.conversation .notice {
+  background: #fff4e6;
+  padding: 12px;
+  border-radius: 8px;
+}
+.conversation details {
+  margin: 16px 0;
+}
+.conversation summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.conversation details p {
+  margin: 8px 0;
+  font-size: 13px;
+}
