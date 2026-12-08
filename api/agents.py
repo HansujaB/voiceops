@@ -85,6 +85,26 @@ def complete(messages, *, meter=None, **options):
         raise Unavailable("Groq is temporarily unavailable.") from None
 
 
+def prior_window(q):
+    """Resolve relative follow-ups against the saved window, even if the model resets it."""
+    if not q._context:
+        return None
+    match = re.search(
+        r"\b(?:previous|prior|preceding)\s+(month|quarter|period|year)\b|\bbefore that\b",
+        q.question,
+        re.I,
+    )
+    if not match:
+        return None
+    unit = (match.group(1) or "period").lower()
+    year, month = map(int, q._context["end"].split("-"))
+    index = year * 12 + month - 1
+    size = {"month": 1, "quarter": 3, "year": 12, "period": q._context["months"]}[unit]
+    end = index - size if unit == "period" else index // size * size - 1
+    year, month = divmod(end, 12)
+    return size, f"{year:04}-{month + 1:02}"
+
+
 def local_plan(q):
     patterns = [
         r"revenue|sales|income",
@@ -101,10 +121,7 @@ def local_plan(q):
         if not re.search(r"last month|latest month", q.question, re.I):
             months = q._context["months"]
             end = q._context["end"]
-            if re.search(r"previous|before that|prior", q.question, re.I):
-                year, month = map(int, end.split("-"))
-                year, month = divmod(year * 12 + month - 1 - months, 12)
-                end = f"{year:04}-{month + 1:02}"
+            months, end = prior_window(q) or (months, end)
     return Plan(topics=topics, months=months, end=end, unsupported=True)
 
 
@@ -137,6 +154,9 @@ def route(q):
         if fn["name"] != tool["name"]:
             raise ValueError()
         plan = Plan.model_validate_json(fn["arguments"])
+        if window := prior_window(q):
+            plan.months, plan.end = window
+            plan.topics = plan.topics or q._context["topics"]
         if re.search(r"\b(e-?mail|send|delete|update|export|pdf)\b", q.question, re.I):
             plan.unsupported = True
         if plan.topics:

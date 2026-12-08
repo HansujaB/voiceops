@@ -300,3 +300,32 @@ def test_limits_and_origin(client):
     with pytest.raises(workspace.HTTPException) as error:
         workspace.limit("test", 1)
     assert error.value.status_code == 429
+
+
+def test_model_cannot_reset_relative_followup(client, monkeypatch):
+    import agents, json
+
+    first = events(client, "last month revenue")[-1]
+
+    def model(*a, **kwargs):
+        if "tools" not in kwargs:
+            return {"content": '{"ids":[]}'}
+        wrong = dict(topics=["revenue"], months=6, end="2026-11", unsupported=False)
+        return {
+            "tool_calls": [
+                {"function": {"name": "compare_ledger", "arguments": json.dumps(wrong)}}
+            ]
+        }
+
+    monkeypatch.setattr(agents, "complete", model)
+    for unit, expected in [
+        ("month", "2026-10 vs 2026-09"),
+        ("quarter", "2026-07 to 2026-09 vs 2026-04 to 2026-06"),
+    ]:
+        response = client.post(
+            "/ask",
+            json=dict(
+                question="What about the previous " + unit + "?", parent=first["id"]
+            ),
+        )
+        assert json.loads(response.text.splitlines()[-1])["period"] == expected
