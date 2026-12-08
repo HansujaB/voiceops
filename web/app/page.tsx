@@ -1,322 +1,546 @@
 "use client";
-import { Button } from "@/components/ui/button";
-import Assistant from "./assistant";
+import { useEffect, useRef, useState } from "react";
 import {
-  api,
-  SignIn,
-  Settings,
   Activity,
-  History,
-  User,
-  Saved,
-} from "./workspace";
-const sales = ["Enterprise", "Growth", "Starter"];
-import { useEffect, useState } from "react";
-import {
+  ArrowRight,
+  ArrowUp,
   AudioLines,
-  ArrowUpRight,
-  ArrowDownRight,
-  CalendarDays,
-  Download,
+  Check,
+  Headphones,
+  History,
+  LogOut,
+  Mic,
+  Plus,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+  Radio,
+  Plane,
+  ShieldCheck,
 } from "lucide-react";
+import { api, useVoice } from "./voice";
 import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  CartesianGrid,
-  XAxis,
-  YAxis,
-  Tooltip,
-} from "recharts";
-
-const metrics = ["revenue", "expenses", "profit"] as const;
-type Totals = Record<(typeof metrics)[number], number>;
-type Data = {
-  current: Totals;
-  previous: Totals;
-  series: (Totals & { month: string })[];
-  comparison: string[];
-  breakdown: { name: string; current: number; previous: number }[];
-};
-const money = (v: number) =>
-  (v / 100).toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  });
-const month = (s: string) =>
-  new Date(s + "-01T12:00:00").toLocaleString("en-US", {
-    month: "short",
-    year: "numeric",
-  });
+  Logo,
+  Ticket,
+  Turn,
+  Trace,
+  Fare,
+  MailCard,
+  cities,
+  clock,
+  money,
+} from "./workspace";
+const scenarios = [
+  ["cancelled", "Mumbai → New Delhi", "Cancelled flight"],
+  ["delayed", "Bengaluru → Hyderabad", "Four-hour delay"],
+  ["connection", "New Delhi → Jaipur", "Missed connection"],
+];
+const tabs = ["Travel desk", "Diagnostics", "History", "Support queue"];
 export default function Page() {
-  const [user, login] = useState<User | null | undefined>(undefined),
-    [tab, go] = useState("Overview"),
-    [saved, resume] = useState<Saved | null>(null);
+  const [user, U] = useState<any>(undefined),
+    [calls, C] = useState<any[]>([]),
+    [id, I] = useState(""),
+    [tab, T] = useState(0),
+    [lang, L] = useState("en"),
+    [q, Q] = useState(""),
+    [error, E] = useState(""),
+    [modal, M] = useState<any>(null),
+    [login, G] = useState(""),
+    [busy, B] = useState(false);
+  const call = calls.find((x) => x.id === id),
+    s = call?.state,
+    scroll = useRef<HTMLDivElement>(null),
+    dialog = useRef<HTMLDialogElement>(null);
+  function update(v: any) {
+    C((old) =>
+      old.some((x) => x.id === v.id)
+        ? old.map((x) => (x.id === v.id && x.version <= v.version ? v : x))
+        : [v, ...old],
+    );
+  }
+  const v = useVoice(id, lang, update);
+  async function safe(fn: () => Promise<void>) {
+    B(true);
+    E("");
+    try {
+      await fn();
+    } catch (e: any) {
+      E(e.message);
+    } finally {
+      B(false);
+    }
+  }
+  async function open(scenario: string) {
+    const x = await api("calls", { scenario });
+    update(x);
+    I(x.id);
+    M(null);
+    T(0);
+  }
+  async function init(u: any) {
+    U(u);
+    const rows = await api("calls");
+    C(rows);
+    if (rows.length) I(rows[0].id);
+    else if (u.role !== "viewer") await open("cancelled");
+  }
   useEffect(() => {
     api("me")
-      .then(login)
-      .catch(() => login(null));
+      .then((u) => safe(() => init(u)))
+      .catch(() => U(null));
   }, []);
-  if (user === undefined) return <main>Opening workspace…</main>;
-  if (!user) return <SignIn enter={login} />;
-  return (
-    <>
-      <header>
-        <nav>
-          <strong>
-            <AudioLines size={29} />
-            VoiceOps
-          </strong>
-          {["Overview", "History", "Activity", "Settings"].map((t) => (
-            <button
-              key={t}
-              aria-current={tab === t ? "page" : undefined}
-              onClick={() => {
-                resume(null);
-                go(t);
+  useEffect(() => {
+    if (!["approved", "claimed"].includes(call?.mail?.status)) return;
+    const timer = setInterval(
+      () =>
+        api("calls/" + id)
+          .then(update)
+          .catch(() => {}),
+      1800,
+    );
+    return () => clearInterval(timer);
+  }, [id, call?.mail?.status]);
+  useEffect(() => {
+    const el = scroll.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [call?.turns.length, call?.events.length, v.partial, tab, id]);
+  useEffect(() => {
+    if (modal) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [modal]);
+  function ask(text: string) {
+    if (!v.ready || !text.trim()) return;
+    Q("");
+    v.ask(text.trim());
+  }
+  function review(kind: string, a?: any) {
+    M({
+      kind,
+      a,
+      version: call.version,
+      code: a?.code || (kind === "approve" ? call.mail.fingerprint : ""),
+    });
+  }
+  function act(kind: string, data: any = { version: call.version }) {
+    safe(async () => {
+      update(await api("calls/" + id + "/action", { ...data, kind }));
+      M(null);
+    });
+  }
+  if (user === undefined) return <main>Opening VoiceOps…</main>;
+  if (!user)
+    return (
+      <main className="welcome">
+        <div>
+          <Logo />
+          <small>TRAVEL SUPPORT / VOICE AI</small>
+          <h1>
+            When plans change,
+            <br />
+            keep the trip moving.
+          </h1>
+          <p>
+            Talk through a disrupted journey in English, Hindi or Hinglish.
+            Compare routes, check the rules and approve the next step.
+          </p>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => safe(async () => init(await api("demo", {})))}
+          >
+            Open demo desk <ArrowRight />
+          </button>{" "}
+          <button onClick={() => G(login ? "" : "login")}>Account</button>
+          {login && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const body = Object.fromEntries(new FormData(e.currentTarget));
+                safe(async () => init(await api(login, body)));
               }}
             >
-              {t}
-            </button>
-          ))}
-          <small>Sample data · {user.role}</small>
-        </nav>
-      </header>
-      {tab === "Overview" ? (
-        <Dashboard user={user} saved={saved} />
-      ) : (
-        <main className="subpage">
-          {tab === "History" ? (
-            <History
-              resume={(s) => {
-                resume(s);
-                go("Overview");
-              }}
-            />
-          ) : tab === "Activity" ? (
-            <Activity user={user} />
-          ) : (
-            <Settings
-              user={user}
-              update={login}
-              logout={async () => {
-                await api("logout", {});
-                location.reload();
-              }}
-            />
+              <input name="name" required placeholder="Username" />
+              <input
+                name="password"
+                required
+                type="password"
+                minLength={10}
+                placeholder="Password · 10+ characters"
+              />
+              <button>{login === "login" ? "Sign in" : "Register"}</button>
+              <button
+                type="button"
+                onClick={() => G(login === "login" ? "register" : "login")}
+              >
+                {login === "login" ? "Create account" : "Use existing account"}
+              </button>
+            </form>
           )}
-        </main>
-      )}
-    </>
-  );
-}
-function Dashboard({ user, saved }: { user: User; saved: Saved | null }) {
-  const [months, set] = useState(user.prefs.months),
-    [data, save] = useState<Data | null>(null),
-    [error, fail] = useState(false),
-    [retry, reload] = useState(0);
-  useEffect(() => {
-    let live = true;
-    fail(false);
-    save(null);
-    fetch("/api/overview?months=" + months)
-      .then((r) => {
-        if (!r.ok) throw Error();
-        return r.json();
-      })
-      .then((d) => {
-        if (live) save(d);
-      })
-      .catch(() => {
-        if (live) fail(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [months, retry]);
-  const csv = data
-    ? [
-        "Month,Revenue USD,Expenses USD,Profit USD",
-        ...data.series.map((s) =>
-          [s.month, ...metrics.map((k) => (s[k] / 100).toFixed(2))].join(","),
-        ),
-      ].join("\n")
-    : "";
+          <p className="sub">
+            Fictional tickets and fares · Live weather when available
+          </p>
+          {error}
+        </div>
+      </main>
+    );
   return (
-    <>
+    <div className="shell">
+      <aside>
+        <Logo />
+        <small>WORKSPACE</small>
+        <nav>
+          {tabs.map((x, i) => {
+            const Icon = [Headphones, Activity, History, Radio][i];
+            return (
+              <button
+                key={i}
+                aria-current={tab === i ? "page" : undefined}
+                onClick={() => T(i)}
+              >
+                <Icon />
+                {x}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="bottom">
+          <small>SESSION / {user.role.toUpperCase()}</small>
+          <button
+            onClick={() =>
+              safe(async () => {
+                await api("logout", {});
+                I("");
+                C([]);
+                U(null);
+                T(0);
+              })
+            }
+          >
+            <LogOut /> Sign out
+          </button>
+        </div>
+      </aside>
       <main>
-        <div className="row heading">
+        <header>
           <div>
-            <h1>Financial overview</h1>
-            <p>
-              {data
-                ? (months > 1 ? month(data.series[0].month) + " – " : "") +
-                  month(data.series.at(-1)!.month) +
-                  " · USD"
-                : "Sample business ledger"}
-            </p>
+            <small>VOICEOPS &nbsp; / &nbsp; TRAVEL SUPPORT</small>
+            <h1>{tabs[tab]}</h1>
           </div>
-          <div className="actions">
-            <label>
-              <CalendarDays size={17} />
-              <select
-                aria-label="Reporting period"
-                value={months}
-                onChange={(e) => set(Number(e.target.value))}
-              >
-                {[1, 3, 6, 12].map((n) => (
-                  <option key={n} value={n}>
-                    {n === 1 ? "Latest month" : "Last " + n + " months"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {data && (
-              <a
-                download="voiceops.csv"
-                href={"data:text/csv;charset=utf-8," + encodeURIComponent(csv)}
-              >
-                <Download size={17} />
-                Export CSV
-              </a>
+          <button onClick={() => M({ kind: "new" })}>
+            <Plus /> New trip
+          </button>
+        </header>
+        {(error || v.error) && <p role="alert">{error || v.error}</p>}
+        {tab >= 2 ? (
+          <div className="list">
+            {calls
+              .filter((x) => tab === 2 || x.state.escalated)
+              .map((x) => (
+                <section key={x.id}>
+                  <small>
+                    {new Date(x.created).toLocaleString()} · {x.turns.length}{" "}
+                    turns
+                  </small>
+                  <h3>
+                    {cities[x.state.origin]} → {cities[x.state.destination]} ·{" "}
+                    {x.state.status}
+                  </h3>
+                  {tab === 3 && <p className="evidence">{x.state.escalated}</p>}
+                  <button
+                    onClick={() => {
+                      I(x.id);
+                      T(0);
+                    }}
+                  >
+                    Open conversation <ArrowRight />
+                  </button>
+                </section>
+              ))}
+            {tab === 3 && !calls.some((x) => x.state.escalated) && (
+              <section>
+                Ask for a specialist and approve a summary to queue a case here.
+              </section>
             )}
           </div>
-        </div>
-        {error ? (
-          <section role="alert">
-            Could not reach the ledger.{" "}
-            <Button onClick={() => reload(retry + 1)}>Retry</Button>
-          </section>
-        ) : !data ? (
-          <p role="status">Loading ledger…</p>
+        ) : !call ? (
+          <p>Open a trip to begin.</p>
+        ) : tab === 1 ? (
+          <div className="list">
+            <Trace call={call} />
+          </div>
         ) : (
-          <div className="gridbox">
-            <article>
-              <section className="metrics">
-                {metrics.map((k, i) => {
-                  const pct = 100 * (data.current[k] / data.previous[k] - 1);
-                  return (
-                    <div key={k}>
-                      <span>{["Revenue", "Expenses", "Net profit"][i]}</span>
-                      <strong>{money(data.current[k])}</strong>
-                      <em className={pct >= 0 !== (i === 1) ? "good" : "bad"}>
-                        {pct >= 0 ? (
-                          <ArrowUpRight size={14} />
-                        ) : (
-                          <ArrowDownRight size={14} />
-                        )}
-                        {Math.abs(pct).toFixed(1)}%
-                      </em>{" "}
-                      <small>vs prior period</small>
-                    </div>
-                  );
-                })}
-              </section>
+          <div className="grid">
+            <div className="context">
+              <Ticket s={s} />
               <section>
-                <div className="row chartTitle">
-                  <h2>Revenue and expenses</h2>
-                  <div className="legend">
-                    Revenue <span>Expenses</span>
+                <small>TRIP CONTEXT</small>
+                <h3>{s.reason}</h3>
+                {[
+                  ["Budget", s.budget != null ? money(s.budget) : "Open"],
+                  [
+                    "Arrive by",
+                    s.deadline != null
+                      ? clock(s.deadline) + " IST"
+                      : "Flexible",
+                  ],
+                  ["Transport", s.mode + (s.overnight ? " · overnight" : "")],
+                  ["Refund", s.refund ? "Recorded" : "Unchanged"],
+                ].map(([k, val]) => (
+                  <div className="pair" key={k}>
+                    {k}
+                    <b>{val}</b>
                   </div>
-                </div>
-                <ResponsiveContainer width="100%" height={268}>
-                  <AreaChart
-                    data={
-                      months === 1
-                        ? [
-                            { month: data.comparison[0], ...data.previous },
-                            ...data.series,
-                          ]
-                        : data.series
-                    }
-                    margin={{ top: 20, right: 22, left: 0, bottom: 0 }}
+                ))}
+                <button className="link" onClick={() => act("reset")}>
+                  Clear filters
+                </button>
+              </section>
+              {s.booking && (
+                <section>
+                  <small>SIMULATED REPLACEMENT</small>
+                  <Fare a={s.booking} />
+                  <MailCard m={call.mail} approve={() => review("approve")} />
+                </section>
+              )}
+              <section>
+                <small>RECOVERY TEST</small>
+                <p className="sub">Inject a timeout on the next fare search.</p>
+                <button
+                  aria-pressed={s.fail_next}
+                  onClick={() => act("failure")}
+                >
+                  {s.fail_next ? "Timeout armed · Undo" : "Simulate timeout"}
+                </button>
+              </section>
+              <p className="sub">
+                Simulated inventory, policies and transactions. All times IST.
+                +1 means the following day.
+              </p>
+            </div>
+            <section className="console">
+              <div className="toolbar">
+                <b>
+                  <i className={v.ready ? "dot" : "off"} />{" "}
+                  {v.ready ? "Voice assistant" : "Connecting…"}
+                </b>
+                <div>
+                  <select
+                    aria-label="Language"
+                    value={lang}
+                    onChange={(e) => L(e.target.value)}
                   >
-                    <defs>
-                      <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
-                        <stop stopColor="#ff692e" stopOpacity=".22" />
-                        <stop offset="1" stopColor="#ff692e" stopOpacity="0" />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid vertical={false} strokeDasharray="4 5" />
-                    <XAxis
-                      dataKey="month"
-                      tickFormatter={(s) => month(s).slice(0, 3)}
-                      axisLine={false}
-                      tickLine={false}
+                    <option value="en">English</option>
+                    <option value="hi">हिन्दी</option>
+                    <option value="mix">Hinglish</option>
+                  </select>{" "}
+                  <button
+                    title={v.sound ? "Mute replies" : "Enable spoken replies"}
+                    onClick={v.mute}
+                  >
+                    {v.sound ? <Volume2 /> : <VolumeX />}
+                  </button>
+                </div>
+              </div>
+              <div className="conversation" ref={scroll} aria-live="polite">
+                {!call.turns.length && (
+                  <div className="intro">
+                    <div className="orb">
+                      <AudioLines />
+                    </div>
+                    <small>TRIP RECOVERY</small>
+                    <h2>Let’s get you to {cities[s.destination]}.</h2>
+                    <p>
+                      Your flight is marked “{s.status}”. Tell me when you need
+                      to arrive and what you’d like to spend.
+                    </p>
+                    <button
+                      onClick={() => ask("Find alternatives under 5000 rupees")}
+                    >
+                      Find options under ₹5,000 <ArrowRight />
+                    </button>
+                    <button onClick={() => ask("Can I get a refund?")}>
+                      Check refund eligibility <ArrowRight />
+                    </button>
+                  </div>
+                )}
+                {call.turns.map((r: any, i: number) => (
+                  <div key={r.id}>
+                    <Turn
+                      r={r}
+                      last={i === call.turns.length - 1}
+                      s={s}
+                      review={review}
+                      play={v.play}
                     />
-                    <YAxis
-                      tickFormatter={(v) => "$" + v / 100000 + "k"}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      labelFormatter={(v) => month(String(v))}
-                      formatter={(v) => money(Number(v))}
-                    />
-                    {(["revenue", "expenses"] as const).map((k, i) => (
-                      <Area
-                        key={k}
-                        name={i ? "Expenses" : "Revenue"}
-                        dataKey={k}
-                        stroke={i ? "#40586a" : "#ee5b23"}
-                        strokeWidth={3}
-                        fill={i ? "none" : "url(#fill)"}
-                        dot={{ r: 3, fill: "white" }}
-                        isAnimationActive={false}
+                    {call.events
+                      .filter((e: any) => e.after === i + 1)
+                      .map((e: any) => (
+                        <p className="green" key={e.at}>
+                          <Check /> {e.label}
+                        </p>
+                      ))}
+                  </div>
+                ))}
+                {v.partial && <div className="question">{v.partial}</div>}
+              </div>
+              <footer>
+                {!!call.turns.length && (
+                  <div className="suggest">
+                    {[
+                      "Overnight trains",
+                      "Refund rules",
+                      "Destination weather",
+                      "Human handoff",
+                    ].map((x) => (
+                      <button key={x} onClick={() => ask(x)}>
+                        {x}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="controls">
+                  <button
+                    className="primary"
+                    disabled={!v.ready}
+                    onClick={v.toggle}
+                  >
+                    {v.listening ? <Square /> : <Mic />}
+                    {v.listening ? "End mic" : "Speak"}
+                  </button>
+                  <div className="wave" aria-hidden>
+                    {Array.from({ length: 39 }, (_, i) => (
+                      <i
+                        key={i}
+                        style={{
+                          height:
+                            3 +
+                            (v.listening ? 38 * v.level : 13) *
+                              Math.abs(Math.cos(i * 1.8) * Math.sin(i * 0.26)),
+                          background: v.listening ? "#e45428" : undefined,
+                        }}
                       />
                     ))}
-                  </AreaChart>
-                </ResponsiveContainer>
-              </section>
-              <section>
-                <h2>Category breakdown</h2>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Category</th>
-                      <th>Current</th>
-                      <th>Prior period</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.breakdown.map((x) => (
-                      <tr key={x.name}>
-                        <td>
-                          {x.name}
-                          <small>
-                            {" "}
-                            · {sales.includes(x.name) ? "Sales" : "Expense"}
-                          </small>
-                        </td>
-                        <td>{money(x.current)}</td>
-                        <td>{money(x.previous)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-            </article>
-            {user.role === "viewer" ? (
-              <aside>
-                <h2>Viewer access</h2>
-                <p>
-                  You can explore the ledger and export totals. Ask your
-                  workspace administrator for analyst access to use the
-                  assistant.
-                </p>
-              </aside>
-            ) : (
-              <Assistant
-                key={months}
-                months={months}
-                user={user}
-                saved={saved}
-              />
-            )}
+                  </div>
+                  <span>
+                    {v.stage ||
+                      (v.talking
+                        ? "Speaking"
+                        : v.listening
+                          ? "Listening"
+                          : "Ready")}
+                  </span>
+                  {(v.talking || v.stage) && (
+                    <button onClick={v.stop}>Stop</button>
+                  )}
+                </div>
+                <form
+                  className="composer"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    ask(q);
+                  }}
+                >
+                  <input
+                    placeholder="Ask about this journey…"
+                    aria-label="Travel question"
+                    value={q}
+                    maxLength={1200}
+                    onChange={(e) => Q(e.target.value)}
+                  />
+                  <button aria-label="Send" disabled={!q.trim() || !v.ready}>
+                    <ArrowUp />
+                  </button>
+                </form>
+                <div className="fine">
+                  Mic stays on until ended. Speak to interrupt. Audio and
+                  questions may go to Groq. Transcripts are saved.
+                </div>
+              </footer>
+            </section>
           </div>
         )}
+        <dialog ref={dialog} onCancel={() => M(null)}>
+          <button className="close" aria-label="Close" onClick={() => M(null)}>
+            <X />
+          </button>
+          {modal &&
+            (modal.kind === "new" ? (
+              <>
+                <small>SIMULATED JOURNEYS</small>
+                <h2>Choose a disruption</h2>
+                {scenarios.map(([key, title, detail]) => (
+                  <button
+                    className="scenario"
+                    key={key}
+                    disabled={busy}
+                    onClick={() => safe(() => open(key))}
+                  >
+                    {title}
+                    <span>{detail}</span>
+                  </button>
+                ))}
+              </>
+            ) : (
+              call && (
+                <>
+                  <small>
+                    REVIEW /{" "}
+                    {modal.kind === "approve"
+                      ? "EXTERNAL HANDOFF"
+                      : "SIMULATION"}
+                  </small>
+                  <h2>
+                    {
+                      {
+                        book: "Switch your journey?",
+                        refund: "Record a refund?",
+                        queue: "Queue this case?",
+                        approve: "Approve itinerary email?",
+                      }[modal.kind as string]
+                    }
+                  </h2>
+                  {modal.a && <Fare a={modal.a} />}
+                  {modal.kind === "refund" && (
+                    <p>
+                      {s.service} · {money(s.paid)} · Original fare
+                    </p>
+                  )}
+                  {modal.kind === "queue" && (
+                    <div className="evidence">{call.turns.at(-1)?.brief}</div>
+                  )}
+                  {modal.kind === "approve" ? (
+                    <>
+                      <p>To {call.mail.target}</p>
+                      <b>{call.mail.subject}</b>
+                      <p className="evidence">{call.mail.body}</p>
+                      <p>
+                        An operator must send this exact copy through connected
+                        Gmail and verify receipt. Approval alone queues it.
+                      </p>
+                    </>
+                  ) : (
+                    <p>
+                      This updates the local simulation only. No carrier,
+                      payment or external support team is contacted.
+                    </p>
+                  )}
+                  {error && <p role="alert">{error}</p>}
+                  <button onClick={() => M(null)}>Cancel</button>{" "}
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => act(modal.kind, modal)}
+                  >
+                    {modal.kind === "approve"
+                      ? "Approve for delivery"
+                      : "Confirm simulation"}
+                  </button>
+                </>
+              )
+            ))}
+        </dialog>
       </main>
-    </>
+    </div>
   );
 }

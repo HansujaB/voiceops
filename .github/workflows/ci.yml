@@ -17,7 +17,7 @@ jobs:
       - run: pip install -r api/requirements.txt pytest httpx
       - run: python -m pytest api
       - run: docker compose up --build -d
-      - name: Wait for the dashboard and ledger
+      - name: Wait for the travel desk and database
         run: curl --retry 30 --retry-all-errors --retry-delay 2 --max-time 8 -fsS http://127.0.0.1:3000/api/health -o /dev/null
       - working-directory: web
         run: |
@@ -26,4 +26,5 @@ jobs:
           npm test
       - if: failure()
         run: docker compose logs
+
 

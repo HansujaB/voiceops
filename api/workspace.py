@@ -1,32 +1,36 @@
 """Cookie sessions, tenant-scoped history, immutable approvals and operational metrics."""
 
-import hashlib, hmac, json, os, secrets, time, threading
+import hashlib
+import hmac
+import os
+import secrets
+import threading
+import time
 from collections import defaultdict, deque
 from typing import Literal
 from urllib.parse import urlsplit
-from fastapi import Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, EmailStr, Field
+
+import agents
+import travel
+import voice
+from fastapi import Depends, HTTPException, Request, Response, WebSocket
+from pydantic import BaseModel, Field
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    delete,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy import (
     Column as C,
-    String,
-    Integer,
-    BigInteger,
-    JSON,
-    Table,
-    LargeBinary,
-    select,
-    insert,
-    update,
-    delete,
-    Date,
-    MetaData,
-    func,
 )
 from sqlalchemy.exc import IntegrityError
-from agents import Question, stream
-import reports
-from voice import router
 
 meta = MetaData()
 
@@ -54,30 +58,6 @@ users = Table(
     C("prefs", JSON),
 )
 sessions = Table("sessions", meta, pk(), owner(), C("expires", BigInteger))
-entries = Table(
-    "workspace_ledger",
-    meta,
-    C("id", Integer, primary_key=True),
-    org(),
-    C("day", Date),
-    C("category", String),
-    C("customer", Integer),
-    C("cents", Integer),
-)
-turns = Table(
-    "turns", meta, pk(), org(), owner(), C("created", BigInteger), C("payload", JSON)
-)
-drafts = Table(
-    "drafts",
-    meta,
-    pk(),
-    org(),
-    owner(),
-    C("turn", String),
-    C("envelope", JSON),
-    C("attachment", LargeBinary),
-    C("status", String),
-)
 audit = Table(
     "activity",
     meta,
@@ -148,21 +128,30 @@ class Member(Login):
     role: Literal["viewer", "analyst", "admin"]
 
 
+calls = Table(
+    "travel_calls",
+    meta,
+    pk(),
+    org(),
+    owner(),
+    C("created", BigInteger),
+    C("version", Integer),
+    C("payload", JSON),
+)
+
+
 class Preferences(BaseModel):
-    remember: bool = True
-    months: int = Field(default=6, ge=1, le=12)
     speak: bool = True
 
 
-class Envelope(BaseModel):
-    recipient: EmailStr
-    subject: str = Field(min_length=1, max_length=130, pattern=r"^[^\r\n]+$")
-    body: str = Field(min_length=1, max_length=3000)
+class Start(BaseModel):
+    scenario: Literal["cancelled", "delayed", "connection"] = "cancelled"
 
 
-class Decision(BaseModel):
-    decision: Literal["approve", "reject"]
-    fingerprint: str
+class Action(BaseModel):
+    version: int
+    kind: Literal["book", "refund", "queue", "approve", "failure", "reset"]
+    code: str = ""
 
 
 limits = defaultdict(deque)
@@ -184,13 +173,67 @@ def limit(key, count):
         bucket.append(t)
 
 
-def fingerprint(d):
-    return hashlib.sha256(
-        json.dumps(d["envelope"], sort_keys=True).encode() + d["attachment"]
-    ).hexdigest()
+def view(row):
+    return dict(
+        id=row["id"], version=row["version"], created=row["created"], **row["payload"]
+    )
 
 
-def install(app, engine, source, snapshot):
+def save(db, row, u, action):
+    n = db.execute(
+        update(calls)
+        .where(
+            calls.c.id == row["id"], calls.c.version == row["version"], scope(calls, u)
+        )
+        .values(version=row["version"] + 1, payload=row["payload"])
+    )
+    if not n.rowcount:
+        raise HTTPException(409, "Trip changed. Refresh before confirming.")
+    log(db, u, action, row["id"])
+    return dict(view(row), version=row["version"] + 1)
+
+
+def envelope(id, s):
+    b = s["booking"]
+    subject = (
+        f"VoiceOps itinerary | {s['origin']} to {s['destination']} | {id[:8].upper()}"
+    )
+    body = f"""Your revised journey
+
+{s["origin"]} to {s["destination"]} · {s["date"]} (IST)
+{b["name"]} · {b["code"]}
+Depart {travel.clock(b["depart"])} · Arrive {travel.clock(b["arrive"])}
+Illustrative fare INR {b["price"]:,}
+
+This is a fictional VoiceOps demonstration. No ticket was issued, no payment was taken and no travel was arranged."""
+    return dict(
+        subject=subject,
+        body=body,
+        target="Operator’s connected Gmail inbox",
+        status="draft",
+        fingerprint=digest(subject + "\n" + body),
+    )
+
+
+def deliver(db, id, action, value):
+    """Local operator only. Record evidence from the external Gmail connector."""
+    row = db.execute(select(calls).where(calls.c.id == id)).mappings().one()
+    m = row["payload"]["mail"]
+    if (
+        action == "claim"
+        and m["status"] == "approved"
+        and hmac.compare_digest(m["fingerprint"], value)
+    ):
+        m.update(status="claimed")
+    elif action == "receipt" and m["status"] == "claimed" and value.strip():
+        m.update(status="verified", message=value, verified=now())
+    else:
+        raise ValueError("Invalid transition or fingerprint")
+    save(db, row, dict(id=row["owner"], org=row["org"]), "Gmail operator " + action)
+    return m
+
+
+def install(app, engine):
     @app.middleware("http")
     async def protect(request: Request, call_next):
         origin = request.headers.get("origin")
@@ -200,17 +243,7 @@ def install(app, engine, source, snapshot):
             and urlsplit(origin).netloc != request.headers.get("host")
         ):
             return Response(status_code=403)
-        started = now()
         result = await call_next(request)
-        if request.url.path == "/transcribe" and hasattr(request.state, "actor"):
-            with engine().begin() as db:
-                log(
-                    db,
-                    request.state.actor,
-                    "Voice transcription",
-                    str(result.status_code),
-                    now() - started,
-                )
         result.headers["Cache-Control"] = "no-store"
         return result
 
@@ -228,8 +261,7 @@ def install(app, engine, source, snapshot):
             )
         if not user:
             raise HTTPException(401, "Sign in to continue.")
-        request.state.actor = dict(user)
-        return request.state.actor
+        return dict(user)
 
     def analyst(u=Depends(current)):
         require(u, "admin", "analyst", "demo")
@@ -238,15 +270,12 @@ def install(app, engine, source, snapshot):
         limit("provider", 120)
         return u
 
-    app.include_router(router, dependencies=[Depends(analyst)])
-
     def profile(u):
         return dict(
             name=u["name"],
             role=u["role"],
             org=u["org"],
             prefs=u["prefs"],
-            delivery=u["role"] == "admin" and reports.configured(u["org"]),
         )
 
     def create(db, name, secret, role, tenant=None):
@@ -261,21 +290,6 @@ def install(app, engine, source, snapshot):
             db.execute(insert(users).values(**u, secret=password(secret, u["id"])))
         except IntegrityError:
             raise HTTPException(409, "Choose a different username.")
-        if not tenant:
-            from sqlalchemy import literal
-
-            db.execute(
-                insert(entries).from_select(
-                    ["org", "day", "category", "customer", "cents"],
-                    select(
-                        literal(u["org"]),
-                        source.c.day,
-                        source.c.category,
-                        source.c.customer,
-                        source.c.cents,
-                    ),
-                )
-            )
         return u
 
     def session(db, u, response):
@@ -285,7 +299,7 @@ def install(app, engine, source, snapshot):
             ~users.c.id.in_(select(sessions.c.owner)),
             users.c.id != u["id"],
         )
-        for table in (drafts, turns, entries, audit, users):
+        for table in (calls, audit, users):
             db.execute(delete(table).where(table.c.org.in_(expired)))
         token = secrets.token_urlsafe(32)
         db.execute(
@@ -360,187 +374,159 @@ def install(app, engine, source, snapshot):
             log(db, u, "Member added", body.role)
         return {"ok": True}
 
-    @app.post("/preferences")
-    def prefs(body: Preferences, u=Depends(current)):
+    @app.post("/calls")
+    def start(body: Start, u=Depends(analyst)):
+        row = dict(
+            id=uid(),
+            owner=u["id"],
+            org=u["org"],
+            created=now(),
+            version=0,
+            payload=dict(
+                state=travel.initial(body.scenario), turns=[], events=[], mail=None
+            ),
+        )
         with engine().begin() as db:
-            db.execute(
-                update(users)
-                .where(users.c.id == u["id"])
-                .values(prefs=body.model_dump())
-            )
-            log(db, u, "Preferences updated")
-        return profile(dict(u, prefs=body.model_dump()))
+            db.execute(insert(calls).values(**row))
+            log(db, u, "Opened trip", row["id"])
+        return view(row)
 
-    @app.get("/overview")
-    def overview(months: int = 6, u=Depends(current)):
-        if not 1 <= months <= 12:
-            raise HTTPException(422, "Invalid period.")
-        return snapshot(months, tenant=u["org"])
-
-    @app.get("/history")
+    @app.get("/calls")
     def history(u=Depends(current)):
         with engine().connect() as db:
-            rows = db.execute(
-                select(turns).where(scope(turns, u)).order_by(turns.c.created.desc())
-            ).mappings()
             return [
-                dict(
-                    id=r["id"],
-                    created=r["created"],
-                    question=r["payload"]["question"],
-                    **r["payload"]["result"],
-                )
-                for r in rows
+                view(r)
+                for r in db.execute(
+                    select(calls)
+                    .where(scope(calls, u))
+                    .order_by(calls.c.created.desc())
+                    .limit(50)
+                ).mappings()
             ]
 
-    @app.delete("/history/{id}")
-    def forget(id: str, u=Depends(current)):
+    @app.get("/calls/{id}")
+    def read(id: str, u=Depends(current)):
+        with engine().connect() as db:
+            return view(owned(db, calls, u, id))
+
+    @app.post("/calls/{id}/action")
+    def action(id: str, b: Action, u=Depends(analyst)):
         with engine().begin() as db:
-            owned(db, turns, u, id)
-            db.execute(delete(drafts).where(scope(drafts, u), drafts.c.turn == id))
-            db.execute(delete(turns).where(scope(turns, u), turns.c.id == id))
-            log(db, u, "Saved analysis deleted")
-        return {"ok": True}
-
-    @app.post("/ask")
-    def ask(q: Question, u=Depends(analyst)):
-        start = now()
-        if q.parent and u["prefs"]["remember"]:
-            with engine().connect() as db:
-                q._context = owned(db, turns, u, q.parent)["payload"]["plan"]
-
-        def save(result, plan, data):
-            id = uid() if u["prefs"]["remember"] else None
-            with engine().begin() as db:
-                if id:
-                    db.execute(
-                        insert(turns).values(
-                            id=id,
-                            org=u["org"],
-                            owner=u["id"],
-                            created=now(),
-                            payload=dict(
-                                question=q.question,
-                                result=result,
-                                plan=plan,
-                                data=data,
-                                parent=q.parent,
-                            ),
-                        )
+            row = owned(db, calls, u, id)
+            p = row["payload"]
+            s = p["state"]
+            m = p["mail"]
+            if b.version != row["version"]:
+                raise HTTPException(409, "This preview expired. Refresh the trip.")
+            last = (p["turns"] or [{}])[-1]
+            if (
+                b.kind == "book"
+                and not s["booking"]
+                and (
+                    offer := next(
+                        (
+                            x
+                            for x in last.get("offers", [])
+                            if x["code"] == b.code and x in travel.options(s)
+                        ),
+                        None,
                     )
-                log(
-                    db,
-                    u,
-                    "Analysis completed",
-                    "Dashboard guide"
-                    if result.get("guide")
-                    else ("Local fallback" if result["warning"] else "Groq"),
-                    now() - start,
-                    q._tokens,
                 )
-            return dict(id=id)
-
-        def run():
-            for line in stream(
-                q, lambda months, end: snapshot(months, end, tenant=u["org"]), save
             ):
-                if "error" in json.loads(line):
-                    with engine().begin() as db:
-                        log(db, u, "Analysis unavailable", "", now() - start, q._tokens)
-                yield line
+                s["booking"] = offer
+                p["mail"] = envelope(id, s)
+                label = "Simulated replacement confirmed · " + offer["name"]
+            elif (
+                b.kind == "refund"
+                and last.get("eligible") == s["paid"]
+                and s["scenario"] != "connection"
+                and not s["refund"]
+            ):
+                s["refund"] = True
+                label = f"Simulated refund recorded · ₹{s['paid']}"
+            elif b.kind == "queue" and last.get("brief") and not s["escalated"]:
+                s["escalated"] = last["brief"]
+                label = "Added to local support queue"
+            elif (
+                b.kind == "approve"
+                and m
+                and m["status"] == "draft"
+                and hmac.compare_digest(m["fingerprint"], b.code)
+            ):
+                m["status"] = "approved"
+                label = "Itinerary approved for operator delivery"
+            elif b.kind == "failure":
+                s["fail_next"] = not s["fail_next"]
+                label = "Timeout drill " + ("armed" if s["fail_next"] else "disabled")
+            elif b.kind == "reset":
+                s.update(mode="any", budget=None, deadline=None, overnight=False)
+                label = "Search filters cleared"
+            else:
+                raise HTTPException(409, "Action unavailable. Review the latest trip.")
+            p["events"].append(dict(label=label, at=now(), after=len(p["turns"])))
+            return save(db, row, u, label)
 
-        return StreamingResponse(
-            run(),
-            media_type="application/x-ndjson",
-            headers={"X-Accel-Buffering": "no"},
-        )
+    from fastapi import Query
 
-    def document(db, u, id):
-        p = owned(db, turns, u, id)["payload"]
-        return reports.pdf(dict(**p["result"], data=p["data"]))
-
-    def download(data):
-        return Response(
-            data,
-            media_type="application/pdf",
-            headers={"Content-Disposition": 'inline; filename="VoiceOps-report.pdf"'},
-        )
-
-    @app.get("/reports/{id}")
-    def report(id: str, u=Depends(analyst)):
+    @app.post("/calls/{id}/playback/{turn}")
+    def playback(
+        id: str, turn: str, ms: int = Query(ge=0, le=120000), u=Depends(current)
+    ):
         with engine().begin() as db:
-            data = document(db, u, id)
-            log(db, u, "PDF opened", id)
-        return download(data)
+            row = owned(db, calls, u, id)
+            r = next((x for x in row["payload"]["turns"] if x["id"] == turn), None)
+            if r and "audio_ms" not in r:
+                r["audio_ms"] = ms
+                return save(db, row, u, "Speech started")
+            return view(row)
 
-    @app.post("/reports/{id}/draft")
-    def draft(id: str, body: Envelope, u=Depends(analyst)):
-        require(u, "admin", "demo")
-        with engine().begin() as db:
-            d = dict(
-                id=uid(),
-                org=u["org"],
-                owner=u["id"],
-                turn=id,
-                envelope=body.model_dump(),
-                attachment=document(db, u, id),
-                status="pending",
-            )
-            db.execute(insert(drafts).values(**d))
-            log(db, u, "Email prepared", d["id"])
-            return dict(id=d["id"], fingerprint=fingerprint(d), **d["envelope"])
+    @app.websocket("/listen/{id}")
+    async def listen(socket: WebSocket, id: str):
+        if socket.headers.get("origin") not in (
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ):
+            return await socket.close(code=1008)
+        try:
+            read(id, current(socket))
+        except HTTPException:
+            return await socket.close(code=1008)
+        await socket.accept()
 
-    @app.get("/drafts/{id}/attachment")
-    def attachment(id: str, u=Depends(current)):
-        with engine().connect() as db:
-            return download(owned(db, drafts, u, id)["attachment"])
-
-    @app.post("/drafts/{id}/decision")
-    def decide(id: str, body: Decision, u=Depends(current)):
-        require(u, "admin", "demo")
-        sending = body.decision == "approve"
-        with engine().begin() as db:
-            d = owned(db, drafts, u, id)
-            if not hmac.compare_digest(fingerprint(d), body.fingerprint):
-                raise HTTPException(409, "Review the current attachment and recipient.")
-            if sending and not profile(u)["delivery"]:
-                raise HTTPException(403, "Gmail delivery is disabled.")
-            status = "sending" if sending else "rejected"
-            changed = db.execute(
-                update(drafts)
-                .where(
-                    scope(drafts, u), drafts.c.id == id, drafts.c.status == "pending"
+        async def answer(q, language, metrics, emit):
+            u = analyst(current(socket))
+            with engine().connect() as db:
+                row = owned(db, calls, u, id)
+            p = row["payload"]
+            s = p["state"]
+            s["language"] = language
+            before = (s["booking"], s["refund"], s["escalated"])
+            r = dict(id=uid(), question=q, trace=[], at=now(), **metrics)
+            started = time.perf_counter()
+            result = await agents.graph.ainvoke(
+                dict(
+                    state=s,
+                    turn=r,
+                    history=[x["question"] for x in p["turns"][-4:]],
+                    emit=emit,
+                    started=started,
                 )
-                .values(status=status)
             )
-            if changed.rowcount != 1:
-                raise HTTPException(409, "This request was already handled.")
-            log(db, u, "Email approved" if sending else "Email rejected", id)
-        if sending:
-            try:
-                reports.deliver(d["envelope"], d["attachment"])
-                status = "sent"
-            except Exception:
-                status = "unconfirmed"
+            r = result["turn"]
+            s = result["state"]
+            if before != (s["booking"], s["refund"], s["escalated"]):
+                raise ValueError("Unexpected transaction")
+            r["total_ms"] = round((time.perf_counter() - started) * 1000)
+            s["interrupted"] += int(metrics.get("interrupted", False))
+            p["state"] = s
+            p["turns"].append(r)
+            current(socket)
             with engine().begin() as db:
-                db.execute(
-                    update(drafts).where(drafts.c.id == id).values(status=status)
-                )
-                log(db, u, "Email " + status, id)
-        return dict(status=status)
+                v = save(db, row, u, r["agent"])
+            await emit(dict(type="result", call=v))
 
-    @app.get("/activity")
-    def activity(u=Depends(current)):
-        condition = audit.c.org == u["org"] if u["role"] == "admin" else scope(audit, u)
-        with engine().connect() as db:
-            rows = db.execute(
-                select(audit, users.c.name)
-                .join(users, users.c.id == audit.c.owner)
-                .where(condition)
-                .order_by(audit.c.created.desc())
-                .limit(100)
-            ).mappings()
-            return [
-                dict(r, name="Demo" if r["name"].startswith("demo-") else r["name"])
-                for r in rows
-            ]
+        def guard():
+            u = current(socket)
+            limit(("audio", u["id"]), 60)
+
+        await voice.serve(socket, answer, guard)
