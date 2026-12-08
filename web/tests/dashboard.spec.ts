@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+test.beforeEach(async ({ request }) => {
+  await request.post("/api/demo");
+});
 test("explore the ledger and export", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Category breakdown")).toBeVisible();

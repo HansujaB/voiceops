@@ -6,9 +6,8 @@ from pathlib import Path
 from random import Random
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query
-from fastapi.responses import StreamingResponse
-from agents import Question, stream
+from fastapi import FastAPI
+import workspace
 from sqlalchemy import (
     Column,
     Date,
@@ -103,13 +102,12 @@ def seed():
 @asynccontextmanager
 async def lifespan(app):
     seed()
+    workspace.meta.create_all(engine)
     yield
     engine.dispose()
 
 
 app = FastAPI(title="VoiceOps", lifespan=lifespan)
-from voice import router as voice_router
-app.include_router(voice_router)
 
 
 @app.get("/health")
@@ -118,21 +116,16 @@ def health():
         return {"ready": bool(db.scalar(select(func.count()).select_from(ledger)))}
 
 
-@app.get("/overview")
-def overview(months: int = Query(6, ge=1, le=12)):
-    return snapshot(months)
-
-
-def snapshot(months, end=None):
+def snapshot(months, end=None, *, tenant):
     totals = defaultdict(lambda: defaultdict(int))
     groups = defaultdict(lambda: defaultdict(int))
     counts = defaultdict(lambda: defaultdict(int))
-    c = ledger.c
+    c = workspace.entries.c
     with engine.connect() as db:
         if db.dialect.name == "postgresql":
             db.exec_driver_sql("SET TRANSACTION READ ONLY")
         for day, category, customer, cents in db.execute(
-            select(c.day, c.category, c.customer, c.cents)
+            select(c.day, c.category, c.customer, c.cents).where(c.org == tenant)
         ):
             key = day.isoformat()[:7]
             kind = "revenue" if customer is not None else "expenses"
@@ -172,10 +165,4 @@ def snapshot(months, end=None):
     )
 
 
-@app.post("/ask")
-def ask(question: Question):
-    return StreamingResponse(
-        stream(question, snapshot),
-        media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-    )
+workspace.install(app, lambda: engine, ledger, snapshot)

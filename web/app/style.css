@@ -385,3 +385,180 @@ th:first-child {
 .wave {
   height: 100px;
 }
+nav button {
+  color: #545c55;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+nav strong {
+  margin-right: 22px;
+}
+nav button[aria-current="page"] {
+  background: #eef0eb;
+  color: #17201c;
+}
+.welcome,
+.subpage {
+  margin: 48px auto;
+  max-width: 970px;
+}
+.welcome {
+  max-width: 600px;
+  margin-top: 9vh;
+}
+.welcome section {
+  padding: 36px;
+}
+.welcome strong {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 23px;
+  margin-bottom: 32px;
+}
+.welcome svg {
+  color: #e85421;
+}
+.stack {
+  display: grid;
+  border: 0;
+  padding: 0;
+  max-width: 540px;
+  margin: 22px 0;
+  gap: 17px;
+}
+.stack label {
+  display: grid;
+  border: 0;
+  padding: 0;
+  font-weight: 550;
+  gap: 7px;
+}
+.stack input,
+.stack select,
+.stack textarea,
+.search {
+  width: 100%;
+  padding: 11px;
+  border: 1px solid #cfd4ce;
+  border-radius: 8px;
+  font-weight: 400;
+}
+.stack textarea {
+  min-height: 110px;
+}
+.stack button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+}
+.stack .check {
+  display: flex;
+  align-items: center;
+}
+.check input {
+  width: auto;
+  flex: none;
+}
+hr {
+  border-color: #e1e3df;
+  margin: 24px 0;
+}
+dialog {
+  margin: auto;
+  width: min(510px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+  border-radius: 18px;
+  padding: 27px;
+  color: inherit;
+  box-shadow: 0 18px 70px #15191933;
+}
+dialog::backdrop {
+  background: #16202266;
+  backdrop-filter: blur(3px);
+}
+.envelope {
+  margin: 18px 0;
+  border: 1px solid #dedfd9;
+  padding: 21px;
+  border-radius: 11px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.envelope p,
+.envelope h2 {
+  margin: 5px 0 18px;
+}
+.envelope a {
+  background: #f8faf7;
+  color: #222;
+}
+.notice {
+  padding: 12px;
+  background: #fff4e6;
+  border-radius: 9px;
+}
+.entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid #e2e5df;
+  gap: 14px;
+  padding: 19px 0;
+  overflow-wrap: anywhere;
+}
+.entry button {
+  text-align: left;
+}
+.search {
+  margin: 22px 0;
+}
+.subpage .metrics {
+  display: flex;
+  flex-wrap: wrap;
+}
+.subpage .metrics > div {
+  min-width: 145px;
+}
+.subpage section {
+  overflow-wrap: anywhere;
+}
+.report {
+  font-size: 14px;
+  line-height: 1.55;
+}
+@media (max-width: 720px) {
+  nav {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 13px;
+    gap: 3px;
+  }
+  nav strong {
+    width: 100%;
+  }
+  nav small {
+    position: absolute;
+    right: 4%;
+    top: 16px;
+  }
+  nav button {
+    padding: 10px 8px;
+  }
+  .welcome section {
+    padding: 20px;
+  }
+  .entry {
+    align-items: flex-start;
+  }
+  .subpage {
+    margin: 18px auto;
+  }
+  .entry small {
+    max-width: 40%;
+  }
+}

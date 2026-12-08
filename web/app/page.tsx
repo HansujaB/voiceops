@@ -1,6 +1,15 @@
 "use client";
 import { Button } from "@/components/ui/button";
 import Assistant from "./assistant";
+import {
+  api,
+  SignIn,
+  Settings,
+  Activity,
+  History,
+  User,
+  Saved,
+} from "./workspace";
 const sales = ["Enterprise", "Growth", "Starter"];
 import { useEffect, useState } from "react";
 import {
@@ -40,7 +49,69 @@ const month = (s: string) =>
     year: "numeric",
   });
 export default function Page() {
-  const [months, set] = useState(6),
+  const [user, login] = useState<User | null | undefined>(undefined),
+    [tab, go] = useState("Overview"),
+    [saved, resume] = useState<Saved | null>(null);
+  useEffect(() => {
+    api("me")
+      .then(login)
+      .catch(() => login(null));
+  }, []);
+  if (user === undefined) return <main>Opening workspace…</main>;
+  if (!user) return <SignIn enter={login} />;
+  return (
+    <>
+      <header>
+        <nav>
+          <strong>
+            <AudioLines size={29} />
+            VoiceOps
+          </strong>
+          {["Overview", "History", "Activity", "Settings"].map((t) => (
+            <button
+              key={t}
+              aria-current={tab === t ? "page" : undefined}
+              onClick={() => {
+                resume(null);
+                go(t);
+              }}
+            >
+              {t}
+            </button>
+          ))}
+          <small>Sample data · {user.role}</small>
+        </nav>
+      </header>
+      {tab === "Overview" ? (
+        <Dashboard user={user} saved={saved} />
+      ) : (
+        <main className="subpage">
+          {tab === "History" ? (
+            <History
+              resume={(s) => {
+                resume(s);
+                go("Overview");
+              }}
+            />
+          ) : tab === "Activity" ? (
+            <Activity user={user} />
+          ) : (
+            <Settings
+              user={user}
+              update={login}
+              logout={async () => {
+                await api("logout", {});
+                location.reload();
+              }}
+            />
+          )}
+        </main>
+      )}
+    </>
+  );
+}
+function Dashboard({ user, saved }: { user: User; saved: Saved | null }) {
+  const [months, set] = useState(user.prefs.months),
     [data, save] = useState<Data | null>(null),
     [error, fail] = useState(false),
     [retry, reload] = useState(0);
@@ -73,16 +144,6 @@ export default function Page() {
     : "";
   return (
     <>
-      <header>
-        <nav>
-          <strong>
-            <AudioLines size={29} />
-            VoiceOps
-          </strong>
-          <span>Finance workspace</span>
-          <small>Sample data</small>
-        </nav>
-      </header>
       <main>
         <div className="row heading">
           <div>
@@ -228,7 +289,23 @@ export default function Page() {
                 </table>
               </section>
             </article>
-            <Assistant key={months} months={months} />
+            {user.role === "viewer" ? (
+              <aside>
+                <h2>Viewer access</h2>
+                <p>
+                  You can explore the ledger and export totals. Ask your
+                  workspace administrator for analyst access to use the
+                  assistant.
+                </p>
+              </aside>
+            ) : (
+              <Assistant
+                key={months}
+                months={months}
+                user={user}
+                saved={saved}
+              />
+            )}
           </div>
         )}
       </main>

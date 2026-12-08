@@ -2,4 +2,6 @@
 !main.py
 !agents.py
 !voice.py
+!reports.py
+!workspace.py
 !requirements.txt
