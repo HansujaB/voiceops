@@ -1,130 +1,112 @@
 # VoiceOps
 
-**Investigate a financial change by voice, inspect the ledger evidence, and review a report before sharing it.**
+A multilingual voice assistant for disrupted journeys. A traveller can start in English, switch to Hindi, narrow the search to an overnight train and review a replacement without repeating the budget.
 
-VoiceOps is a local finance workspace built with Next.js, FastAPI, LangGraph and PostgreSQL. It includes two years of synthetic transactions for 72 fictional customers. Groq handles speech recognition and language tasks. Python calculates every financial figure.
+**Next.js · FastAPI · LangGraph · Groq Whisper · Silero VAD · PostgreSQL**
 
-![VoiceOps dashboard showing six months of revenue and expenses beside the voice assistant](docs/overview.png)
+![VoiceOps travel desk showing a cancelled Mumbai to New Delhi flight](docs/desk.png)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Report approval](#report-approval) · [Access and privacy](#access-and-privacy) · [Development](#development)
+The three journeys, schedules, fares and policy rules are fictional. Booking, refund and support actions update a local simulation. Speech recognition and model routing use Groq when configured. Airport weather comes from public providers. Gmail delivery requires an operator.
 
 ## Quick start
 
-Install Docker Desktop with Linux containers and Docker Compose 2.24 or newer. From the repository root, run
+Install Docker Desktop with Compose. From the repository root, run
 
 ```sh
-docker compose up --build -d
+docker compose up --build
 ```
 
-Open [VoiceOps](http://localhost:3000) and select **Explore demo** for a temporary private workspace, or **Create a new workspace** for a reusable account. The [API reference](http://localhost:8000/docs) lists the endpoints. Stop the stack with `docker compose down`. PostgreSQL retains data in a named volume.
+Open [localhost:3000](http://localhost:3000) and select **Open demo desk**. Typed questions work with a limited local rules engine when no model key is available. Use the same hostname throughout the session.
 
 ### Enable voice and model-assisted questions
 
-1. If `.env.local` does not exist, copy `.env.example` to `.env.local` in the repository root.
-2. Put a [Groq API key](https://console.groq.com/keys) in `GROQ_API_KEY`. Keep the account on the free plan for a zero-spend setup. No OpenAI key is required.
-3. Run `docker compose up -d --force-recreate api` after changing credentials.
-4. In a current Chromium browser on localhost, select **Speak** and allow microphone access. Pause or select **Finish** to submit. You can also type.
+Copy `.env.example` to `.env.local` if you do not already have one. Set `GROQ_API_KEY` with a [Groq console key](https://console.groq.com/keys), then run `docker compose up -d --force-recreate api`. The optional `GROQ_MODEL` defaults to `openai/gpt-oss-20b` on Groq. Provider quotas apply.
 
-Longer recordings show interim transcripts. Recording stops after 45 seconds. Voice replies use browser speech synthesis, which depends on installed voices and browser settings. Tap **Speak** to interrupt, or enable listening during playback. Headphones help prevent speaker audio from triggering an interruption.
-
-Without a key, the dashboard, saved analyses and PDF reports still work. The assistant labels its limited local keyword fallback. [Groq quotas](https://console.groq.com/docs/rate-limits) apply to transcription and model requests.
+Select English, Hindi or Hinglish, allow microphone access and press **Speak**. Pause to finish a turn. The microphone stays open until **End mic**. Use headphones for interruption testing. Browser speech synthesis depends on installed voices. Text remains visible if playback is unavailable.
 
 ## Try an investigation
 
-> Why did revenue drop last month? Compare it with expenses and profit.
+Start with the cancelled Mumbai flight. All times are IST. A **+1** arrival falls on the following day.
 
-The sample calendar ends in November 2026. Revenue fell **$26,365.49** from October. Enterprise revenue fell **$27,992.71**, partly offset by growth in the other categories. Enterprise invoices decreased from 24 to 16. The ledger cannot establish why customers changed their spending.
+1. Arm **Simulate timeout** and ask “Find alternatives under ₹5,000.” The recovery exercise uses the local schedule after an injected inventory error.
+2. Switch to Hindi and say “मुझे रात की ट्रेन चाहिए। सुबह नौ बजे से पहले दिल्ली पहुँचना है।” The budget carries over. Western Night Express arrives at 08:30 for ₹2,450.
+3. Review the fare and confirm the simulated change. Ask “Can I get a refund?” to inspect the original fare and the cited cancellation rule.
+4. Ask for destination weather. Check the provider and timestamp before using the result. Conditions alone cannot explain a cancellation.
+5. Request a human handoff. Review the summary, add it to the local queue and reopen the conversation from **History**.
 
-![The assistant shows completed steps, comparison dates and verified findings](docs/analysis.png)
+![Hindi follow-up retaining the original budget and filtering the timetable](docs/search.png)
 
-- Expand **View ledger evidence** to check amounts. The dashboard rounds to dollars. CSV exports preserve cents.
-- Ask “What about the previous month?” to shift the comparison to October and September. Follow-ups inherit the saved topics and reporting window. The assistant displays its own dates independently of the dashboard filter.
-- Open [History](docs/history.png) to search earlier questions and findings, resume an analysis or delete it and its drafts. **Show suggestions** starts a fresh question.
-- Select **Open PDF** for the comparison chart and category table. **Prepare email** opens a separate review workflow for authorized accounts.
+Use **New trip** to try a four-hour Bengaluru delay or a missed connection in New Delhi. The missed connection requires manual review under the sample rules.
 
 ## Architecture
 
-![Editable Excalidraw architecture showing the browser, API, LangGraph, Groq and PostgreSQL](docs/architecture.png)
+![Excalidraw diagram of voice capture, model routing, travel tools and persistence](docs/architecture.png)
 
-[Open the editable architecture source](docs/architecture.excalidraw) by downloading it and dragging it into [Excalidraw](https://excalidraw.com).
+The browser streams 16 kHz mono audio over an authenticated WebSocket. Silero detects speech boundaries. Longer utterances produce provisional Whisper transcripts. New speech cancels pending work and interrupts browser playback.
 
-1. **Browser and API.** Next.js forwards same-origin requests to FastAPI. Microphone samples become short mono WAV snapshots for Groq Whisper. The final transcript follows the same path as typed input.
-2. **Planning.** LangGraph coordinates the request. A Groq-hosted model selects a typed comparison tool, topics and dates. The server validates the arguments and resolves relative follow-ups against the saved window.
-3. **Database and analytics.** The server runs a fixed, workspace-filtered query in a read-only PostgreSQL transaction. Python calculates deltas, margins and invoice counts from integer cents. The model has no SQL execution interface.
-4. **Reporting.** Groq selects supporting facts by index. The server assembles the answer from verified statements, streams progress as newline-delimited JSON and optionally saves a snapshot. The browser can read the result aloud.
-5. **Recovery.** Transient gateway errors get one bounded retry. Missing credentials, quotas or invalid model output can trigger a local summary. Check the displayed period when using the fallback.
+The LangGraph orchestrator consumes streamed Groq tool arguments and validates the proposed intent and constraints. Explicit topic changes can override a stale route. A provider failure switches routing to labelled local rules. Speech transcription still requires Groq.
 
-## Report approval
+| Component | Responsibility |
+| --- | --- |
+| Disruption and travel search | Read the selected journey, retain constraints and filter the fixture timetable by mode, price and arrival |
+| Policy and refund | Retrieve scenario-specific clauses using keyword rules and sparse word and character matching, then attach the source |
+| Weather | Query NOAA Aviation Weather and fall back to an attributed Open-Meteo estimate |
+| Booking and escalation | Prepare fare reviews and case summaries for explicit confirmation |
+| Quality checks | Compare returned offers with constraints, check source presence and flag unsupported requests |
 
-![Excalidraw diagram of the draft, human review, rejection and Gmail delivery paths](docs/delivery-flow.png)
+The model selects tools. Server code constructs answers from their results and enforces transaction boundaries. Hindi and Hinglish use localized response templates. Some policy text, labels and operator summaries remain in English.
 
-[Editable approval diagram](docs/delivery-flow.excalidraw)
+![Call diagnostics showing stage timings and checks](docs/diagnostics.png)
 
-ReportLab renders a PDF from the saved analysis. Preparing an email freezes the recipient, subject, message and PDF bytes. A reviewer can inspect the exact attachment. Approval checks the workspace, role, owner and fingerprint, then atomically claims the pending draft. Repeated approval of the same draft cannot trigger another send. Rejection closes it locally.
+**Diagnostics** shows graph timings, the first streamed tool argument when available, recognition time and per-turn checks. Voice p50 and p95 use measured microphone turns only. They estimate the interval from the last detected speech frame to the browser playback-start event. They do not measure sound at the speaker. Small samples are descriptive. OpenTelemetry spans are created locally without an external exporter.
 
-![Review dialog with the recipient, message, PDF attachment and disabled demo delivery](docs/approval.png)
+## Itinerary approval
+
+![Reviewing a replacement before committing the simulated change](docs/review.png)
+
+The server checks ownership, trip revision and the selected offer against the latest results. Refunds require a separate decision. Playback measurements are stored independently so they cannot invalidate an open review.
+
+![Refund eligibility with the original fare and the cited cancellation rule](docs/policy.png)
+
+![Excalidraw diagram of the reviewed itinerary and operator-assisted Gmail delivery](docs/delivery.png)
 
 ### Optional Gmail delivery
 
-Delivery is disabled by default. The demo cannot send email. To enable it for one administrator-managed workspace, enable the Gmail API in a Google Cloud project and obtain an OAuth client and a refresh token for the sending mailbox. Request only [Gmail send access](https://developers.google.com/workspace/gmail/api/auth/scopes) and [offline authorization](https://developers.google.com/identity/protocols/oauth2/web-server).
+A confirmed replacement creates a fixed subject and body. **Review email** shows the recipient description and exact copy. Approval checks the SHA-256 fingerprint and queues the message for an operator. The web app has no mailbox credentials or automatic sender.
 
-Set these backend values in `.env.local` and recreate the API container.
+For an authorized demonstration, obtain the call ID and approved fingerprint from the signed-in `GET /api/calls` response. Run the following commands separately, replacing the uppercase arguments.
 
-| Variable | Value |
-| --- | --- |
-| `GMAIL_WORKSPACE_ID` | The authorized workspace ID shown in Settings |
-| `GMAIL_CLIENT_ID` | Google OAuth client ID |
-| `GMAIL_CLIENT_SECRET` | Matching client secret |
-| `GMAIL_REFRESH_TOKEN` | Refresh token for the sending mailbox |
+```sh
+docker compose exec api python mail_operator.py claim CALL_ID APPROVED_FINGERPRINT
+```
 
-Only administrators in the configured workspace can approve delivery. If delivery is unconfirmed, check the sending mailbox before preparing another draft. VoiceOps never automatically retries a send.
+The claim prints the approved copy and prevents a second claim. The operator sends that copy once to their own connected Gmail inbox, searches the inbox for the unique subject and checks the returned message ID. If a send result is uncertain, inspect Gmail before taking further action.
+
+```sh
+docker compose exec api python mail_operator.py receipt CALL_ID VERIFIED_GMAIL_MESSAGE_ID
+```
+
+The receipt is an operator attestation. The CLI cannot independently inspect Gmail. Without an operator, approved messages remain queued.
 
 ## Access and privacy
 
-| Role | Capabilities |
-| --- | --- |
-| Viewer | Inspect the workspace dashboard and export CSV |
-| Analyst | Viewer access, voice and text analysis, personal history and PDFs |
-| Administrator | Analyst access, member creation, workspace activity and email review |
-| Demo | Isolated sample workspace with analysis, PDF and draft review. Delivery is disabled |
-
-Each workspace starts with a separate copy of the sample ledger. Saved analyses and drafts are private to their creator. Passwords use salted scrypt hashes. Opaque sessions expire after 24 hours. Expired demo workspaces are cleared on a subsequent sign-in.
-
-**Settings** controls the default period, spoken replies and history. Disabling history stops new snapshots and therefore disables follow-ups and PDF creation for new answers. Existing records remain available until deleted.
-
-Audio is processed in memory and sent to Groq for transcription. Model requests can include the question, comparison parameters and aggregate evidence. Browser voice services vary by device. Approved email goes to Google. Keep real credentials in the ignored root `.env.local` and use synthetic data for demonstrations.
-
-![Activity view showing model usage, response times and an email rejection](docs/activity.png)
-
-**Activity** shows the latest 100 visible events, response latency and returned chat token counts. The free-plan estimate assumes zero charges. Consult the provider for actual billing and transcription quotas. Rate limits are process-local. This is a localhost application with open workspace registration and a development database password. Keep the services bound to loopback.
+- The local Compose stack binds the website and API to loopback. Use fictional data. The included database password and local origin settings are for development.
+- Demo sessions expire after 24 hours. Expired demo workspaces are cleaned during subsequent sign-ins. Registered accounts persist in the travel database volume.
+- HTTP-only session cookies scope conversations to their owner and organization. Administrators can create members through the API. Viewer accounts have read-only access to travel actions.
+- Audio is processed in memory. Groq receives speech clips for recognition and trip context for routing. Weather providers receive a station or coordinates. Transcripts, decisions, timings and operator receipts persist locally.
+- Keep keys in the ignored root `.env.local`. The project requires no OpenAI account, paid travel feed or mailbox password.
 
 ## Development
 
-| Component | Implementation |
-| --- | --- |
-| Web | Next.js, TypeScript, Tailwind CSS, Recharts, Web Audio |
-| API | FastAPI, SQLAlchemy, LangGraph, HTTPX |
-| Storage | PostgreSQL in Compose, SQLite for standalone development and tests |
-| Speech and planning | Groq Whisper Large v3 Turbo, Groq-hosted GPT-OSS 20B, browser speech synthesis |
-| Verification | pytest, Playwright and GitHub Actions |
-
-For a standalone API, use Python 3.12 in a virtual environment. From `api`, run
-
 ```sh
-pip install -r requirements.txt pytest
-python -m pytest -q
-python -m uvicorn main:app --reload
-```
-
-For frontend development, use Node.js 24. From `web`, run `npm ci` and `npm run dev`. Stop matching Compose services first to free ports 8000 and 3000.
-
-With the application running, execute the browser suite from `web`.
-
-```sh
+python -m pip install -r api/requirements.txt pytest
+python -m pytest api
+docker compose up -d --build
+cd web
 npm ci
 npx playwright install chromium
 npm test
 ```
 
-The API suite checks financial fixtures, date handling, permissions, isolation, retention controls, rate limits and single-use approvals. Browser checks cover desktop and mobile layouts, recovery, report review and simulated speech interruption. CI runs without provider credentials. Local browser tests can use Groq quota when the running API has a key.
+API tests use temporary SQLite databases and disable live model calls. Playwright covers desktop and mobile review flows. GitHub Actions runs both suites. For local troubleshooting, inspect [API health](http://localhost:8000/health) and `docker compose logs api`. The voice socket expects the local website on port 3000 and the API on port 8000.
 

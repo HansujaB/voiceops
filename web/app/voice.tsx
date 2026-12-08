@@ -1,288 +1,224 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, Square, Volume2 } from "lucide-react";
-
-function wav(parts: Float32Array[]) {
-  const n = parts.reduce((s, p) => s + p.length, 0),
-    buffer = new ArrayBuffer(44 + n * 2),
-    v = new DataView(buffer);
-  const str = (i: number, s: string) =>
-    Array.from(s).forEach((c, j) => v.setUint8(i + j, c.charCodeAt(0)));
-  str(0, "RIFF");
-  v.setUint32(4, 36 + n * 2, true);
-  str(8, "WAVEfmt ");
-  v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true);
-  v.setUint16(22, 1, true);
-  v.setUint32(24, 16000, true);
-  v.setUint32(28, 32000, true);
-  v.setUint16(32, 2, true);
-  v.setUint16(34, 16, true);
-  str(36, "data");
-  v.setUint32(40, n * 2, true);
-  let i = 44;
-  for (const p of parts)
-    for (const x of p) {
-      v.setInt16(i, Math.max(-1, Math.min(1, x)) * 32767, true);
-      i += 2;
-    }
-  return buffer;
+export async function api(path: string, body?: unknown) {
+  const r = await fetch(
+    "/api/" + path,
+    body === undefined
+      ? { cache: "no-store" }
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  const data = await r.json();
+  if (!r.ok)
+    throw Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : "Check your input and try again.",
+    );
+  return data;
 }
-export function Voice({
-  submit,
-  interrupt,
-  answer,
-  automatic,
-  allowed = true,
-}: {
-  submit: (q: string) => void;
-  interrupt: () => void;
-  answer?: string;
-  automatic: boolean;
-  allowed?: boolean;
-}) {
-  const [status, set] = useState(""),
-    [live, show] = useState(""),
-    [listening, listen] = useState(false),
-    [talking, talk] = useState(false);
-  const [handsFree, enable] = useState(false);
-  const monitoring = useRef(false);
-  const run = useRef(0),
-    release = useRef(() => {}),
-    end = useRef(() => {}),
-    speech = useRef(0);
-  function quiet() {
-    speech.current++;
+export function useVoice(id: string, lang: string, onCall: (v: any) => void) {
+  const socket = useRef<WebSocket | null>(null),
+    mic = useRef<AudioContext | null>(null),
+    stream = useRef<MediaStream | null>(null),
+    start = useRef(0),
+    language = useRef(lang),
+    speak = useRef(true),
+    callback = useRef(onCall);
+  language.current = lang;
+  callback.current = onCall;
+  const [listening, setListening] = useState(false),
+    [talking, setTalking] = useState(false),
+    [stage, setStage] = useState(""),
+    [partial, setPartial] = useState(""),
+    [error, setError] = useState(""),
+    [sound, setSound] = useState(true),
+    [ready, setReady] = useState(false),
+    [level, setLevel] = useState(0);
+  function send(data: object) {
+    if (socket.current?.readyState === 1)
+      socket.current.send(
+        JSON.stringify({ ...data, language: language.current }),
+      );
+  }
+  function silence(interrupt = false) {
+    if (interrupt && window.speechSynthesis?.speaking)
+      send({ type: "interrupt" });
     window.speechSynthesis?.cancel();
-    talk(false);
+    setTalking(false);
   }
-  function cancel() {
-    monitoring.current = false;
-    run.current++;
-    release.current();
-    listen(false);
-    set("");
-    show("");
-    quiet();
+  function closeMic() {
+    stream.current?.getTracks().forEach((t) => t.stop());
+    stream.current = null;
+    mic.current?.close();
+    mic.current = null;
+    setListening(false);
+    setLevel(0);
   }
-  function speak(text: string) {
-    quiet();
-    const id = speech.current;
-    if (!window.speechSynthesis) {
-      set("Playback is unavailable in this browser.");
+  function play(r: any, measure = false) {
+    if (!window.speechSynthesis) return;
+    silence();
+    const u = new SpeechSynthesisUtterance(r.answer);
+    u.lang = r.language === "en" ? "en-IN" : "hi-IN";
+    const elapsed = () => Math.round(performance.now() - start.current);
+    u.onstart = () => {
+      setTalking(true);
+      if (measure)
+        api("calls/" + id + "/playback/" + r.id + "?ms=" + elapsed(), {})
+          .then(callback.current)
+          .catch(() => {});
+    };
+    u.onend = () => setTalking(false);
+    u.onerror = () => setTalking(false);
+    speechSynthesis.speak(u);
+  }
+  useEffect(() => {
+    send({ type: "language" });
+  }, [lang]);
+  useEffect(() => {
+    if (!id) return;
+    let disposed = false,
+      timer: ReturnType<typeof setTimeout>;
+    function connect() {
+      const ws = new WebSocket(
+        "ws://" + location.hostname + ":8000/listen/" + id,
+      );
+      socket.current = ws;
+      ws.onopen = () => {
+        setReady(true);
+        send({ type: "language" });
+      };
+      ws.onclose = () => {
+        if (disposed) return;
+        closeMic();
+        setReady(false);
+        setStage("");
+        setPartial("");
+        timer = setTimeout(connect, 1800);
+      };
+      ws.onmessage = (e) => {
+        if (disposed) return;
+        const m = JSON.parse(e.data);
+        switch (m.type) {
+          case "speech":
+            silence(true);
+            setStage("Listening");
+            setPartial("");
+            setError("");
+            break;
+          case "endpoint":
+            start.current = performance.now() - m.silence;
+            break;
+          case "stage":
+            setStage(m.name);
+            break;
+          case "partial":
+          case "transcript":
+            setPartial(m.text);
+            break;
+          case "error":
+            setStage("");
+            setPartial("");
+            setError(m.text);
+            break;
+          case "result":
+            callback.current(m.call);
+            setStage("");
+            setPartial("");
+            if (speak.current) play(m.call.turns.at(-1), true);
+            break;
+        }
+      };
+    }
+    connect();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      socket.current?.close();
+      closeMic();
+      silence();
+      setStage("");
+      setPartial("");
+      setError("");
+      setReady(false);
+    };
+  }, [id]);
+  async function toggle() {
+    if (mic.current) {
+      closeMic();
+      if (stage === "Listening") send({ type: "end" });
       return;
     }
-    const lines = text.split("\n").filter(Boolean);
-    talk(true);
-    function next() {
-      if (id !== speech.current) return;
-      const line = lines.shift();
-      if (!line) {
-        talk(false);
-        return;
-      }
-      const u = new SpeechSynthesisUtterance(line);
-      u.lang = "en-US";
-      u.onend = next;
-      u.onerror = () => {
-        if (id === speech.current) {
-          talk(false);
-          set("Playback stopped. Check your browser voice settings.");
-        }
-      };
-      window.speechSynthesis.speak(u);
-    }
-    next();
-  }
-  useEffect(
-    () => () => {
-      run.current++;
-      release.current();
-      speech.current++;
-      window.speechSynthesis?.cancel();
-    },
-    [],
-  );
-  useEffect(() => {
-    if (answer && automatic) speak(answer);
-    else quiet();
-  }, [answer, automatic]);
-  useEffect(() => {
-    if (talking && handsFree && !monitoring.current) void start(true);
-    if ((!talking || !handsFree) && monitoring.current) {
-      monitoring.current = false;
-      run.current++;
-      release.current();
-      listen(false);
-      set("");
-    }
-  }, [talking, handsFree]);
-  async function start(monitor = false) {
-    if (monitor) {
-      monitoring.current = true;
-      run.current++;
-      release.current();
-    } else {
-      cancel();
-      interrupt();
-    }
-    const id = run.current;
-    set("Opening microphone…");
-    let ctx: AudioContext | undefined,
-      media: MediaStream | undefined,
-      node: AudioWorkletNode | undefined,
-      timer = 0;
-    const close = () => {
-      clearTimeout(timer);
-      if (node) {
-        node.port.onmessage = null;
-        node.disconnect();
-      }
-      media?.getTracks().forEach((t) => t.stop());
-      if (ctx && ctx.state !== "closed") void ctx.close();
-    };
-    const controller = new AbortController();
-    release.current = () => {
-      close();
-      controller.abort();
-    };
     try {
-      media = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
+      setError("");
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          channelCount: 1,
+        },
       });
-      if (run.current !== id) {
-        close();
-        return;
-      }
-      ctx = new AudioContext({ sampleRate: 16000 });
+      stream.current = media;
+      const ctx = new AudioContext({ sampleRate: 16000 });
+      mic.current = ctx;
       await ctx.audioWorklet.addModule("/capture.js");
       await ctx.resume();
-      if (run.current !== id) {
-        close();
-        return;
-      }
-      node = new AudioWorkletNode(ctx, "voice-capture");
-      ctx.createMediaStreamSource(media).connect(node);
-      node.connect(ctx.destination);
-      const parts: Float32Array[] = [];
-      let count = 0,
-        last = 0,
-        next = 64000,
-        pending = false,
-        done = false;
-      async function transcribe(final: boolean) {
-        if (final) {
-          if (done) return;
-          done = true;
-          close();
-          listen(false);
-          set("Transcribing…");
-        }
-        pending = true;
-        try {
-          if (!last) throw Error("No speech detected. Try again.");
-          const r = await fetch("/api/transcribe", {
-            method: "POST",
-            headers: { "Content-Type": "audio/wav" },
-            body: wav(parts),
-            signal: controller.signal,
-          });
-          const data = await r.json();
-          if (id !== run.current || (!final && done)) return;
-          if (!r.ok) throw Error(data.detail || "Transcription failed.");
-          if (final) {
-            if (!data.text) throw Error("No speech detected. Try again.");
-            show("");
-            set("");
-            submit(data.text);
-          } else show(data.text);
-        } catch (e) {
-          if (final && id === run.current)
-            set(e instanceof Error ? e.message : "Voice unavailable.");
-        } finally {
-          pending = false;
-        }
-      }
-      end.current = () => void transcribe(true);
-      node.port.onmessage = ({ data: p }: { data: Float32Array }) => {
-        if (done || id !== run.current) return;
-        parts.push(p);
-        count += p.length;
-        if (monitoring.current) {
-          if (count > 8000) {
-            count -= parts.shift()!.length;
+      const node = new AudioWorkletNode(ctx, "voice-capture");
+      let buf = new Int16Array(512),
+        n = 0,
+        peak = 0;
+      node.port.onmessage = (e) => {
+        for (const x of e.data) {
+          peak = Math.max(peak, Math.abs(x));
+          buf[n++] = Math.max(-32768, Math.min(32767, x * 32768));
+          if (n === 512) {
+            if (socket.current?.readyState === 1)
+              socket.current.send(buf.buffer);
+            setLevel(Math.min(1, peak * 6));
+            peak = 0;
+            n = 0;
           }
-          if (p.reduce((s, x) => s + x * x, 0) / p.length < 0.002) return;
-          monitoring.current = false;
-          quiet();
-          interrupt();
-          listen(true);
-          set("Listening · Pause to submit");
-        }
-        if (p.reduce((s, x) => s + x * x, 0) / p.length > 0.00032) last = count;
-        if ((last && count - last > 22000) || count >= 720000) {
-          end.current();
-          return;
-        }
-        if (last && count >= next && !pending) {
-          next = count + 96000;
-          void transcribe(false);
         }
       };
-      timer = window.setTimeout(
-        () => (monitoring.current ? cancel() : end.current()),
-        monitor ? 120000 : 45000,
-      );
-      listen(!monitor);
-      set(
-        monitor
-          ? "Microphone on · Speak to interrupt"
-          : "Listening · Pause to submit",
-      );
+      ctx.createMediaStreamSource(media).connect(node);
+      node.connect(ctx.destination);
+      setListening(true);
     } catch {
-      close();
-      if (id === run.current)
-        set("Microphone unavailable. Allow access on localhost or type below.");
+      closeMic();
+      setError("Allow microphone access on localhost or type a question.");
     }
   }
-  return (
-    <div className="voice">
-      <div className="tools">
-        {allowed && (
-          <button
-            className="primary"
-            onClick={listening ? () => end.current() : () => start()}
-          >
-            {listening ? <Square size={16} /> : <Mic size={17} />}
-            {listening ? "Finish" : talking ? "Interrupt & ask" : "Speak"}
-          </button>
-        )}
-        {answer && (
-          <button onClick={() => (talking ? quiet() : speak(answer))}>
-            <Volume2 size={16} />
-            {talking ? "Stop audio" : "Read aloud"}
-          </button>
-        )}
-        {status && <button onClick={cancel}>Dismiss</button>}
-      </div>
-      <div role="status">
-        {status}
-        {live && <p>{live}</p>}
-      </div>
-      {allowed && (
-        <small>
-          Audio goes to Groq while listening. Tap Speak to interrupt.
-        </small>
-      )}
-      {allowed && (
-        <label className="hands">
-          <input
-            type="checkbox"
-            checked={handsFree}
-            onChange={(e) => enable(e.target.checked)}
-          />
-          Listen for interruptions during playback
-        </label>
-      )}
-    </div>
-  );
+  return {
+    ready,
+    listening,
+    talking,
+    stage,
+    partial,
+    error,
+    sound,
+    level,
+    toggle,
+    play,
+    mute() {
+      speak.current = !speak.current;
+      setSound(speak.current);
+      silence();
+    },
+    stop() {
+      silence(true);
+      send({ type: "stop" });
+      setStage("");
+      setPartial("");
+    },
+    ask(text: string) {
+      silence(true);
+      start.current = performance.now();
+      setError("");
+      setPartial(text);
+      setStage("Routing");
+      send({ type: "ask", text });
+    },
+  };
 }
