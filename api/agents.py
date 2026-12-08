@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 from typing import Literal, TypedDict
 
 import httpx
@@ -51,19 +52,26 @@ def complete(messages, *, meter=None, **options):
     if not key or key == "your_groq_api_key_here":
         raise Unavailable("No Groq key configured.")
     try:
-        response = httpx.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": "Bearer " + key},
-            timeout=25,
-            json=dict(
-                model=MODEL,
-                messages=messages,
-                temperature=0,
-                reasoning_effort="low",
-                max_completion_tokens=1200,
-                **options,
-            ),
-        )
+
+        def request():
+            return httpx.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": "Bearer " + key},
+                timeout=25,
+                json=dict(
+                    model=MODEL,
+                    messages=messages,
+                    temperature=0,
+                    reasoning_effort="low",
+                    max_completion_tokens=1200,
+                    **options,
+                ),
+            )
+
+        response = request()
+        if response.status_code in (502, 503, 504):
+            time.sleep(0.35)
+            response = request()
         if response.status_code == 429:
             raise Unavailable("Groq rate limit reached. Try again later.")
         if response.status_code in (401, 403):

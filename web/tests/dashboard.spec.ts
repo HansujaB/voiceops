@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-test.beforeEach(async ({ request }) => {
-  await request.post("/api/demo");
+test.beforeEach(async ({ context }) => {
+  expect((await context.request.post("/api/demo")).ok()).toBeTruthy();
 });
 test("explore the ledger and export", async ({ page }) => {
   await page.goto("/");
@@ -35,4 +35,23 @@ test("recover from an unavailable ledger", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Retry").click();
   await expect(page.getByText("Category breakdown")).toBeVisible();
+});
+test("review a PDF, reject delivery and reopen history", async ({ page }) => {
+  await page.goto("/");
+  await page.getByText("How did revenue change?").click();
+  await page.getByText("Prepare email").click({ timeout: 65000 });
+  await page.getByLabel("Recipient").fill("finance@example.com");
+  await page.getByText("Review email").click();
+  await expect(page.getByText("Approve and send")).toBeDisabled();
+  const url = await page.getByText("VoiceOps-report.pdf").getAttribute("href");
+  const pdf = await page.request.get(url!);
+  expect(pdf.headers()["content-type"]).toContain("application/pdf");
+  await page.getByText("Reject", { exact: true }).click();
+  await expect(page.getByText("Rejected. No email was sent.")).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByText("History", { exact: true }).click();
+  await page.locator(".entry b").first().click();
+  await expect(page.getByText("Open PDF")).toBeVisible();
+  await page.getByText("Activity", { exact: true }).click();
+  await expect(page.getByText("Email rejected")).toBeVisible();
 });

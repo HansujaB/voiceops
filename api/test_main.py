@@ -271,3 +271,32 @@ def test_financial_evaluations(client):
         ("last month margin", "34.4%"),
     ]:
         assert expected in events(client, question)[-1]["answer"]
+
+
+def test_retry_is_bounded(monkeypatch):
+    import agents, httpx
+
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    calls = []
+
+    def post(*args, **kwargs):
+        calls.append(1)
+        return httpx.Response(503, request=httpx.Request("POST", "https://example.org"))
+
+    monkeypatch.setattr(agents.httpx, "post", post)
+    with pytest.raises(agents.Unavailable):
+        agents.complete([])
+    assert len(calls) == 2
+
+
+def test_limits_and_origin(client):
+    import workspace
+
+    assert (
+        client.post("/logout", headers={"Origin": "https://example.org"}).status_code
+        == 403
+    )
+    workspace.limit("test", 1)
+    with pytest.raises(workspace.HTTPException) as error:
+        workspace.limit("test", 1)
+    assert error.value.status_code == 429

@@ -200,7 +200,17 @@ def install(app, engine, source, snapshot):
             and urlsplit(origin).netloc != request.headers.get("host")
         ):
             return Response(status_code=403)
+        started = now()
         result = await call_next(request)
+        if request.url.path == "/transcribe" and hasattr(request.state, "actor"):
+            with engine().begin() as db:
+                log(
+                    db,
+                    request.state.actor,
+                    "Voice transcription",
+                    str(result.status_code),
+                    now() - started,
+                )
         result.headers["Cache-Control"] = "no-store"
         return result
 
@@ -218,12 +228,14 @@ def install(app, engine, source, snapshot):
             )
         if not user:
             raise HTTPException(401, "Sign in to continue.")
-        return dict(user)
+        request.state.actor = dict(user)
+        return request.state.actor
 
     def analyst(u=Depends(current)):
         require(u, "admin", "analyst", "demo")
         limit(("agent", u["id"]), 24)
         limit(("workspace", u["org"]), 80)
+        limit("provider", 120)
         return u
 
     app.include_router(router, dependencies=[Depends(analyst)])
@@ -267,6 +279,14 @@ def install(app, engine, source, snapshot):
         return u
 
     def session(db, u, response):
+        db.execute(delete(sessions).where(sessions.c.expires <= now()))
+        expired = select(users.c.org).where(
+            users.c.role == "demo",
+            ~users.c.id.in_(select(sessions.c.owner)),
+            users.c.id != u["id"],
+        )
+        for table in (drafts, turns, entries, audit, users):
+            db.execute(delete(table).where(table.c.org.in_(expired)))
         token = secrets.token_urlsafe(32)
         db.execute(
             insert(sessions).values(

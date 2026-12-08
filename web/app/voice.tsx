@@ -44,6 +44,8 @@ export function Voice({
     [live, show] = useState(""),
     [listening, listen] = useState(false),
     [talking, talk] = useState(false);
+  const [handsFree, enable] = useState(false);
+  const monitoring = useRef(false);
   const run = useRef(0),
     release = useRef(() => {}),
     end = useRef(() => {}),
@@ -54,6 +56,7 @@ export function Voice({
     talk(false);
   }
   function cancel() {
+    monitoring.current = false;
     run.current++;
     release.current();
     listen(false);
@@ -103,9 +106,25 @@ export function Voice({
     if (answer && automatic) speak(answer);
     else quiet();
   }, [answer, automatic]);
-  async function start() {
-    cancel();
-    interrupt();
+  useEffect(() => {
+    if (talking && handsFree && !monitoring.current) void start(true);
+    if ((!talking || !handsFree) && monitoring.current) {
+      monitoring.current = false;
+      run.current++;
+      release.current();
+      listen(false);
+      set("");
+    }
+  }, [talking, handsFree]);
+  async function start(monitor = false) {
+    if (monitor) {
+      monitoring.current = true;
+      run.current++;
+      release.current();
+    } else {
+      cancel();
+      interrupt();
+    }
     const id = run.current;
     set("Opening microphone…");
     let ctx: AudioContext | undefined,
@@ -188,6 +207,17 @@ export function Voice({
         if (done || id !== run.current) return;
         parts.push(p);
         count += p.length;
+        if (monitoring.current) {
+          if (count > 8000) {
+            count -= parts.shift()!.length;
+          }
+          if (p.reduce((s, x) => s + x * x, 0) / p.length < 0.002) return;
+          monitoring.current = false;
+          quiet();
+          interrupt();
+          listen(true);
+          set("Listening · Pause to submit");
+        }
         if (p.reduce((s, x) => s + x * x, 0) / p.length > 0.00032) last = count;
         if ((last && count - last > 22000) || count >= 720000) {
           end.current();
@@ -198,9 +228,16 @@ export function Voice({
           void transcribe(false);
         }
       };
-      timer = window.setTimeout(() => end.current(), 45000);
-      listen(true);
-      set("Listening · Pause to submit");
+      timer = window.setTimeout(
+        () => (monitoring.current ? cancel() : end.current()),
+        monitor ? 120000 : 45000,
+      );
+      listen(!monitor);
+      set(
+        monitor
+          ? "Microphone on · Speak to interrupt"
+          : "Listening · Pause to submit",
+      );
     } catch {
       close();
       if (id === run.current)
@@ -213,7 +250,7 @@ export function Voice({
         {allowed && (
           <button
             className="primary"
-            onClick={listening ? () => end.current() : start}
+            onClick={listening ? () => end.current() : () => start()}
           >
             {listening ? <Square size={16} /> : <Mic size={17} />}
             {listening ? "Finish" : talking ? "Interrupt & ask" : "Speak"}
@@ -235,6 +272,16 @@ export function Voice({
         <small>
           Audio goes to Groq while listening. Tap Speak to interrupt.
         </small>
+      )}
+      {allowed && (
+        <label className="hands">
+          <input
+            type="checkbox"
+            checked={handsFree}
+            onChange={(e) => enable(e.target.checked)}
+          />
+          Listen for interruptions during playback
+        </label>
       )}
     </div>
   );

@@ -562,3 +562,20 @@ dialog::backdrop {
     max-width: 40%;
   }
 }
+.hands {
+  border: 0;
+  padding: 9px 0 0;
+  font-size: 12px;
+  color: #545c55;
+}
+.hands input {
+  flex: none;
+  accent-color: #202522;
+}
+.conversation .report {
+  line-height: 1.42;
+}
+.entry button:first-child {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

@@ -35,6 +35,7 @@ type Data = {
   current: Totals;
   previous: Totals;
   series: (Totals & { month: string })[];
+  comparison: string[];
   breakdown: { name: string; current: number; previous: number }[];
 };
 const money = (v: number) =>
@@ -221,7 +222,14 @@ function Dashboard({ user, saved }: { user: User; saved: Saved | null }) {
                 </div>
                 <ResponsiveContainer width="100%" height={268}>
                   <AreaChart
-                    data={data.series}
+                    data={
+                      months === 1
+                        ? [
+                            { month: data.comparison[0], ...data.previous },
+                            ...data.series,
+                          ]
+                        : data.series
+                    }
                     margin={{ top: 20, right: 22, left: 0, bottom: 0 }}
                   >
                     <defs>
