@@ -10,4 +10,8 @@ __pycache__/
 *.log
 test-results/
 playwright-report/
+.local-demo/
+*.mp4
+*.webm
+*.wav
 
